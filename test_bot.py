@@ -40,13 +40,13 @@ def test_handlers():
         "jadwal", "rutinitas", "beresrutinitas",
         "tambahrutinitas", "hapusrutinitas",
         "tambahtugas", "edittugas", "listtugas", "selesai",
-        "todo", "listtodo", "berestodo",
+        "todo", "edittodo", "listtodo", "berestodo",
         "tambahagenda", "agenda", "hapusagenda",
     }
     for cmd in expected_commands:
         assert cmd in flat_commands, f"Handler /{cmd} tidak terdaftar!"
     
-    print("[OK] Semua 18 handler terdaftar dengan benar.")
+    print("[OK] Semua 19 handler terdaftar dengan benar.")
 
 def test_jadwal_data():
     """Memverifikasi data jadwal dan rutinitas dapat dimuat dengan baik"""
@@ -176,9 +176,28 @@ def test_todo_crud():
     sisa = [t for t in loaded if t["id"] not in target_ids]
     assert len(sisa) == 1 and sisa[0]["id"] == 2
 
+    # 5. Pengujian Logika Edit To-Do (Hanya 1 ID yang diubah keterangannya)
+    sample_to_edit = [
+        {"id": 1, "kegiatan": "Beli susu", "hari": "senin", "dibuat_pada": "2026-09-06 10:00:00"},
+        {"id": 2, "kegiatan": "Kirim email", "hari": "selasa", "dibuat_pada": "2026-09-06 10:00:00"}
+    ]
+    save_todo_data(sample_to_edit)
+    loaded_edit = load_todo_data()
+    target_edit = next((t for t in loaded_edit if t["id"] == 1), None)
+    assert target_edit is not None
+    target_edit["kegiatan"] = "Beli susu almond dan roti gandum"
+    save_todo_data(loaded_edit)
+
+    reloaded_edit = load_todo_data()
+    item_1 = next((t for t in reloaded_edit if t["id"] == 1), None)
+    item_2 = next((t for t in reloaded_edit if t["id"] == 2), None)
+    assert item_1["kegiatan"] == "Beli susu almond dan roti gandum"
+    assert item_1["hari"] == "senin"  # Hari tidak berubah
+    assert item_2["kegiatan"] == "Kirim email"  # ID lain tidak terpengaruh
+
     # Bersihkan file pengujian
     save_todo_data([])
-    print("[OK] Logika to-do spontan (input hari, filter, & multi-ID) terverifikasi.")
+    print("[OK] Logika to-do spontan (input hari, filter, multi-ID, & edit to-do) terverifikasi.")
 
 def test_agenda_crud():
     """Memverifikasi operasi simpan, baca, konversi tanggal fleksibel, dan multi-ID agenda"""

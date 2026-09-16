@@ -60,7 +60,7 @@ from scheduler import auto_reminder_loop
 # 5. Modul Server Health Check
 from server import start_health_check_in_background
 
-# 6. Modul Kumpulan Handler Perintah Telegram (17 Handlers)
+# 6. Modul Kumpulan Handler Perintah Telegram (19 Handlers)
 from handlers import (
     start_command,
     help_command,
@@ -75,6 +75,7 @@ from handlers import (
     listtugas_command,
     selesai_command,
     todo_command,
+    edittodo_command,
     listtodo_command,
     berestodo_command,
     tambahagenda_command,
@@ -89,7 +90,7 @@ async def post_init(application) -> None:
 
 
 def build_app(token: str):
-    """Membangun aplikasi bot Telegram dengan seluruh 18 handler terdaftar & scheduler aktif"""
+    """Membangun aplikasi bot Telegram dengan seluruh 19 handler terdaftar & scheduler aktif"""
     app = ApplicationBuilder().token(token).post_init(post_init).build()
 
     # Perintah Dasar
@@ -112,6 +113,7 @@ def build_app(token: str):
 
     # To-Do Spontan (Non-Kuliah)
     app.add_handler(CommandHandler("todo", todo_command))
+    app.add_handler(CommandHandler("edittodo", edittodo_command))
     app.add_handler(CommandHandler("listtodo", listtodo_command))
     app.add_handler(CommandHandler("berestodo", berestodo_command))
 

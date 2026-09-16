@@ -26,7 +26,7 @@
 
 ## 📋 Daftar Perintah Perangkat (Command Reference)
 
-Bot **Qrem** dilengkapi dengan 18 perintah handler interaktif:
+Bot **Qrem** dilengkapi dengan 19 perintah handler interaktif:
 
 | Perintah | Deskripsi |
 | :--- | :--- |
@@ -44,6 +44,7 @@ Bot **Qrem** dilengkapi dengan 18 perintah handler interaktif:
 | `/listtugas` | Menampilkan daftar tugas aktif & otomatis membersihkan tugas kedaluwarsa |
 | `/selesai [ID 1] [ID 2] ...` | Menyelesaikan / menghapus satu atau beberapa tugas kuliah sekaligus |
 | `/todo [Kegiatan] \| [Hari]` | Mencatat to-do baru dengan target hari spesifik/relatif (default hari ini) |
+| `/edittodo [ID] \| [Keterangan Baru]` | Mengedit keterangan kegiatan to-do aktif (khusus 1 ID to-do) |
 | `/listtodo [hari/semua]` | Menampilkan daftar to-do aktif (bisa filter per hari) |
 | `/berestodo [ID 1] [ID 2] ...` | Mencoret satu atau beberapa to-do selesai sekaligus |
 | `/tambahagenda [Acara] \| [Tanggal/Hari] \| [Info]` | Menambah agenda kegiatan khusus baru (mendukung teks bulan, angka, & hari fleksibel) |
@@ -68,11 +69,11 @@ Daily Reminder Bot/
 ├── scheduler.py          # Background loop (alarm rutinitas, kuliah 1 jam lagi, reminder tugas, briefing pagi)
 ├── server.py             # Server mini HTTP health-check untuk monitoring cloud
 ├── handlers/             # Kumpulan handler perintah Telegram terkelompok rapi
-│   ├── __init__.py       # Inisialisasi & ekspor seluruh 18 command handler
+│   ├── __init__.py       # Inisialisasi & ekspor seluruh 19 command handler
 │   ├── general.py        # /start, /help, /cekpengingat
 │   ├── jadwal.py         # /jadwal, /rutinitas, /tambahrutinitas, /hapusrutinitas, /beresrutinitas
 │   ├── tugas.py          # /tambahtugas, /edittugas, /listtugas, /selesai
-│   ├── todo.py           # /todo, /listtodo, /berestodo
+│   ├── todo.py           # /todo, /edittodo, /listtodo, /berestodo
 │   └── agenda.py         # /tambahagenda, /agenda, /hapusagenda
 ├── jadwal.json           # Data jadwal kuliah & rutinitas harian
 ├── keep_alive.sh         # Script auto-restart utilitas

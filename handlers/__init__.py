@@ -18,6 +18,7 @@ from handlers.tugas import (
 )
 from handlers.todo import (
     todo_command,
+    edittodo_command,
     listtodo_command,
     berestodo_command,
 )
@@ -41,6 +42,7 @@ __all__ = [
     "listtugas_command",
     "selesai_command",
     "todo_command",
+    "edittodo_command",
     "listtodo_command",
     "berestodo_command",
     "tambahagenda_command",

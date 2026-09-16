@@ -39,6 +39,7 @@ async def help_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> No
         "• `/selesai [ID 1] [ID 2] ...` - Tandai satu atau beberapa tugas selesai\n\n"
         "📌 **To-Do Spontan (Non-Kuliah):**\n"
         "• `/todo [Kegiatan] | [Hari]` - Catat to-do dengan target hari (bisa tanpa hari)\n"
+        "• `/edittodo [ID] | [Keterangan Baru]` - Edit keterangan to-do aktif\n"
         "• `/listtodo` - Daftar to-do aktif (bisa `/listtodo [hari]`)\n"
         "• `/berestodo [ID 1] [ID 2]` - Coret to-do yang selesai\n\n"  
         "📅 **Agenda & Event Khusus:**\n"

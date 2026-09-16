@@ -209,3 +209,94 @@ async def berestodo_command(update: Update, context: ContextTypes.DEFAULT_TYPE) 
         )
 
     await update.message.reply_text(pesan, parse_mode="Markdown")
+
+async def edittodo_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Handler untuk perintah /edittodo [ID] | [Keterangan Baru] atau /edittodo [ID] [Keterangan Baru]"""
+    input_teks = " ".join(context.args) if context.args else ""
+
+    if not input_teks:
+        pesan = (
+            "⚠️ **Format Perintah Edit To-Do:**\n\n"
+            "📌 **Format:**\n"
+            "• `/edittodo [ID] | [Keterangan Baru]`\n"
+            "• `/edittodo [ID] [Keterangan Baru]`\n\n"
+            "💡 **Aturan:**\n"
+            "• Hanya diperbolehkan **1 ID to-do** per perintah.\n"
+            "• Yang diperbarui adalah keterangan kegiatan dari to-do tersebut.\n\n"
+            "💡 **Contoh:**\n"
+            "• Cek data to-do: `/edittodo 1`\n"
+            "• Edit keterangan: `/edittodo 1 | Beli buku catatan dan pulpen`\n"
+            "• Tanpa garis tegak: `/edittodo 1 Beli buku catatan dan pulpen`"
+        )
+        await update.message.reply_text(pesan, parse_mode="Markdown")
+        return
+
+    now_dt = get_now_wib()
+    hari_ini_name = HARI_INDONESIA[now_dt.weekday()]
+
+    # Parsing ID dan Keterangan Baru
+    if "|" in input_teks:
+        bagian = [b.strip() for b in input_teks.split("|", 1)]
+        id_part = bagian[0]
+        kegiatan_baru = bagian[1] if len(bagian) > 1 else ""
+    else:
+        tokens = input_teks.split(maxsplit=1)
+        id_part = tokens[0]
+        kegiatan_baru = tokens[1] if len(tokens) > 1 else ""
+
+    # Cek jika pengguna hanya memasukkan ID (misal: /edittodo 1)
+    clean_id_tokens = id_part.replace(",", " ").split()
+    if len(clean_id_tokens) != 1 or not clean_id_tokens[0].replace("#", "").isdigit():
+        await update.message.reply_text(
+            "⚠️ Edit to-do hanya bisa untuk **1 ID to-do** dalam satu waktu.\nContoh: `/edittodo 1 | Beli pulpen baru`",
+            parse_mode="Markdown"
+        )
+        return
+
+    target_id = int(clean_id_tokens[0].replace("#", ""))
+    todo_list = load_todo_data()
+    target_todo = next((t for t in todo_list if t.get("id") == target_id), None)
+
+    if not target_todo:
+        await update.message.reply_text(
+            f"❌ To-Do dengan ID `#{target_id}` tidak ditemukan.\nKetik `/listtodo` untuk melihat daftar ID aktif.",
+            parse_mode="Markdown"
+        )
+        return
+
+    item_hari = target_todo.get("hari", "hari ini").lower()
+    if item_hari in ("setiap hari", "semua", "all", "daily"):
+        label_hari = "Setiap Hari"
+    elif item_hari in (hari_ini_name, "hari ini"):
+        label_hari = f"{hari_ini_name.title()} (Hari Ini)"
+    else:
+        label_hari = item_hari.title()
+
+    # Jika hanya memasukkan ID tanpa keterangan baru, tampilkan info saat ini
+    if not kegiatan_baru:
+        pesan = (
+            f"📋 **DATA TO-DO #{target_id} SAAT INI:**\n\n"
+            f"📌 **Kegiatan:** {target_todo.get('kegiatan')}\n"
+            f"🗓️ **Target Hari:** {label_hari}\n\n"
+            "✏️ **Cara Mengedit:**\n"
+            f"`/edittodo {target_id} | [Keterangan Baru]`\n"
+            f"*(Atau: `/edittodo {target_id} [Keterangan Baru]`)*"
+        )
+        await update.message.reply_text(pesan, parse_mode="Markdown")
+        return
+
+    # Update kegiatan to-do
+    target_todo["kegiatan"] = kegiatan_baru
+
+    if save_todo_data(todo_list):
+        pesan = (
+            f"✅ **To-Do `#{target_id}` Berhasil Diperbarui!**\n\n"
+            f"🆔 **ID:** `#{target_id}`\n"
+            f"📌 **Kegiatan Baru:** {kegiatan_baru}\n"
+            f"🗓️ **Target Hari:** {label_hari}\n\n"
+            "Ketik `/listtodo` untuk melihat daftar to-do terbaru."
+        )
+    else:
+        pesan = "❌ Gagal menyimpan pembaruan to-do ke database."
+
+    await update.message.reply_text(pesan, parse_mode="Markdown")
