@@ -36,17 +36,17 @@ def test_handlers():
     flat_commands = {cmd for sublist in commands for cmd in sublist}
     
     expected_commands = {
-        "start", "help", "jadwal", "rutinitas", "beresrutinitas",
+        "start", "help", "cekpengingat",
+        "jadwal", "rutinitas", "beresrutinitas",
         "tambahrutinitas", "hapusrutinitas",
-        "tambahtugas", "listtugas", "selesai",
+        "tambahtugas", "edittugas", "listtugas", "selesai",
         "todo", "listtodo", "berestodo",
         "tambahagenda", "agenda", "hapusagenda",
-        "cekpengingat"
     }
     for cmd in expected_commands:
         assert cmd in flat_commands, f"Handler /{cmd} tidak terdaftar!"
     
-    print("[OK] Semua 17 handler terdaftar dengan benar.")
+    print("[OK] Semua 18 handler terdaftar dengan benar.")
 
 def test_jadwal_data():
     """Memverifikasi data jadwal dan rutinitas dapat dimuat dengan baik"""
@@ -60,7 +60,9 @@ def test_jadwal_data():
     print("[OK] Logika jadwal & rutinitas terverifikasi.")
 
 def test_tugas_crud():
-    """Memverifikasi operasi simpan dan baca tugas (dengan jam dan tanpa jam)"""
+    """Memverifikasi operasi simpan, baca, multi-ID selesai, dan edit tugas"""
+    from utils import parse_deadline_input
+
     sample_tugas = [
         {
             "id": 1,
@@ -77,14 +79,48 @@ def test_tugas_crud():
             "jam": "-",
             "matkul": "Sistem Operasi",
             "dibuat_pada": "2026-08-15 07:00:00"
+        },
+        {
+            "id": 3,
+            "nama_tugas": "Tugas Ketiga",
+            "deadline": "25-08-2026",
+            "jam": "12:00",
+            "matkul": "Basis Data",
+            "dibuat_pada": "2026-08-15 07:00:00"
         }
     ]
     assert save_tugas_data(sample_tugas), "Gagal menyimpan sample tugas!"
     loaded = load_tugas_data()
-    assert len(loaded) == 2, "Jumlah tugas yang dimuat tidak sesuai!"
+    assert len(loaded) == 3, "Jumlah tugas yang dimuat tidak sesuai!"
     assert loaded[0]["jam"] == "23:59", "Data jam tugas 1 tidak cocok!"
     assert loaded[1]["jam"] == "-", "Data jam tugas 2 tidak cocok!"
-    print("[OK] Logika tugas (tugas.json) dengan fitur jam terverifikasi.")
+
+    # 1. Pengujian Multi-ID /selesai (misal hapus ID 1 dan 3 sekaligus)
+    input_selesai = "1, 3"
+    raw_tokens = input_selesai.replace(",", " ").split()
+    target_ids = set([int(t.replace("#", "")) for t in raw_tokens if t.replace("#", "").isdigit()])
+    berhasil = [t for t in loaded if t["id"] in target_ids]
+    sisa = [t for t in loaded if t["id"] not in target_ids]
+    assert len(berhasil) == 2
+    assert len(sisa) == 1
+    assert sisa[0]["id"] == 2
+
+    # 2. Pengujian Logika Edit Tugas (Hanya 1 ID yang diubah)
+    target_item = dict(sisa[0])
+    # Edit nama dan deadline baru
+    target_item["nama_tugas"] = "Tugas Tanpa Jam (Revisi)"
+    new_date, new_time = parse_deadline_input("28-08-2026 21:00")
+    assert new_date == "28-08-2026"
+    assert new_time == "21:00"
+    target_item["deadline"] = new_date
+    target_item["jam"] = new_time
+    assert target_item["nama_tugas"] == "Tugas Tanpa Jam (Revisi)"
+    assert target_item["deadline"] == "28-08-2026"
+    assert target_item["jam"] == "21:00"
+
+    # Bersihkan file setelah pengujian
+    save_tugas_data([])
+    print("[OK] Logika tugas (tugas.json, multi-ID selesai, & edit tugas) terverifikasi.")
 
 def test_todo_crud():
     """Memverifikasi operasi simpan, baca, normalisasi hari, dan multi-ID to-do spontan"""

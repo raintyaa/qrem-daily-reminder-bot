@@ -12,6 +12,7 @@ from handlers.jadwal import (
 )
 from handlers.tugas import (
     tambahtugas_command,
+    edittugas_command,
     listtugas_command,
     selesai_command,
 )
@@ -36,6 +37,7 @@ __all__ = [
     "tambahrutinitas_command",
     "hapusrutinitas_command",
     "tambahtugas_command",
+    "edittugas_command",
     "listtugas_command",
     "selesai_command",
     "todo_command",

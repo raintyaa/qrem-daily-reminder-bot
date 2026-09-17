@@ -26,7 +26,7 @@
 
 ## 📋 Daftar Perintah Perangkat (Command Reference)
 
-Bot **Qrem** dilengkapi dengan 17 perintah handler interaktif:
+Bot **Qrem** dilengkapi dengan 18 perintah handler interaktif:
 
 | Perintah | Deskripsi |
 | :--- | :--- |
@@ -40,8 +40,9 @@ Bot **Qrem** dilengkapi dengan 17 perintah handler interaktif:
 | `/hapusrutinitas [ID] [Hari (opsional)]` | Menghapus rutinitas permanen (bisa multi-ID) atau mencopot hari tertentu dari rutinitas |
 | `/beresrutinitas [ID 1] [ID 2] ...` | Mencoret satu atau beberapa rutinitas selesai sekaligus (reset otomatis 00:00) |
 | `/tambahtugas [Nama] \| [Tanggal] \| [Matkul] \| [Jam]` | Menambah tugas kuliah baru (mendukung format angka & teks bulan fleksibel) |
+| `/edittugas [ID] \| [Nama] \| [Tanggal] \| [Matkul] \| [Jam]` | Mengedit rincian tugas aktif (khusus 1 ID tugas) |
 | `/listtugas` | Menampilkan daftar tugas aktif & otomatis membersihkan tugas kedaluwarsa |
-| `/selesai [ID]` | Menghapus / menyelesaikan tugas kuliah |
+| `/selesai [ID 1] [ID 2] ...` | Menyelesaikan / menghapus satu atau beberapa tugas kuliah sekaligus |
 | `/todo [Kegiatan] \| [Hari]` | Mencatat to-do baru dengan target hari spesifik/relatif (default hari ini) |
 | `/listtodo [hari/semua]` | Menampilkan daftar to-do aktif (bisa filter per hari) |
 | `/berestodo [ID 1] [ID 2] ...` | Mencoret satu atau beberapa to-do selesai sekaligus |
@@ -67,16 +68,16 @@ Daily Reminder Bot/
 ├── scheduler.py          # Background loop (alarm rutinitas, kuliah 1 jam lagi, reminder tugas, briefing pagi)
 ├── server.py             # Server mini HTTP health-check untuk monitoring cloud
 ├── handlers/             # Kumpulan handler perintah Telegram terkelompok rapi
-│   ├── __init__.py       # Inisialisasi & ekspor seluruh 17 command handler
+│   ├── __init__.py       # Inisialisasi & ekspor seluruh 18 command handler
 │   ├── general.py        # /start, /help, /cekpengingat
 │   ├── jadwal.py         # /jadwal, /rutinitas, /tambahrutinitas, /hapusrutinitas, /beresrutinitas
-│   ├── tugas.py          # /tambahtugas, /listtugas, /selesai
+│   ├── tugas.py          # /tambahtugas, /edittugas, /listtugas, /selesai
 │   ├── todo.py           # /todo, /listtodo, /berestodo
 │   └── agenda.py         # /tambahagenda, /agenda, /hapusagenda
 ├── jadwal.json           # Data jadwal kuliah & rutinitas harian
 ├── keep_alive.sh         # Script auto-restart utilitas
 ├── requirements.txt      # Daftar pustaka dependency Python
-├── test_bot.py           # Suite pengujian otomatis (11 test suite)
+├── test_bot.py           # Suite pengujian otomatis (12 test suite)
 └── Documentation/        # Dokumentasi tangkapan layar pengujian & notifikasi
 ```
 

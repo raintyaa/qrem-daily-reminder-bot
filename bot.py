@@ -71,6 +71,7 @@ from handlers import (
     tambahrutinitas_command,
     hapusrutinitas_command,
     tambahtugas_command,
+    edittugas_command,
     listtugas_command,
     selesai_command,
     todo_command,
@@ -88,7 +89,7 @@ async def post_init(application) -> None:
 
 
 def build_app(token: str):
-    """Membangun aplikasi bot Telegram dengan seluruh 17 handler terdaftar & scheduler aktif"""
+    """Membangun aplikasi bot Telegram dengan seluruh 18 handler terdaftar & scheduler aktif"""
     app = ApplicationBuilder().token(token).post_init(post_init).build()
 
     # Perintah Dasar
@@ -105,6 +106,7 @@ def build_app(token: str):
 
     # Tugas Kuliah
     app.add_handler(CommandHandler("tambahtugas", tambahtugas_command))
+    app.add_handler(CommandHandler("edittugas", edittugas_command))
     app.add_handler(CommandHandler("listtugas", listtugas_command))
     app.add_handler(CommandHandler("selesai", selesai_command))
 
