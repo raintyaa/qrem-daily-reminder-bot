@@ -11,6 +11,18 @@ def get_now_wib() -> datetime:
     """Mengembalikan waktu saat ini terkunci di zona waktu WIB (UTC+7)"""
     return datetime.now(WIB)
 
+def _env_bool(name: str, default: bool) -> bool:
+    """Membaca variabel environment boolean dengan fallback aman"""
+    raw = os.getenv(name)
+    if raw is None or not raw.strip():
+        return default
+    val = raw.strip().lower()
+    if val in ("1", "true", "yes", "ya", "on"):
+        return True
+    if val in ("0", "false", "no", "tidak", "off"):
+        return False
+    return default
+
 # Konfigurasi Token & Port
 TOKEN = os.getenv("TELEGRAM_BOT_TOKEN")
 PORT = int(os.getenv("PORT", 8080))
@@ -48,3 +60,25 @@ AGENDA_FILE = os.path.join(BASE_DIR, "agenda.json")
 RUTINITAS_SELESAI_FILE = os.path.join(BASE_DIR, "rutinitas_selesai.json")
 CONFIG_FILE = os.path.join(BASE_DIR, "config.json")
 DIGEST_STATE_FILE = os.path.join(BASE_DIR, "digest_state.json")
+
+# Konfigurasi Mode Hybrid (Auto-Failover Railway & Playwright Threads Lokal)
+RAILWAY_HEALTH_URL = os.getenv("RAILWAY_HEALTH_URL", "").strip()
+try:
+    RAILWAY_CHECK_INTERVAL = max(15, int(os.getenv("RAILWAY_CHECK_INTERVAL", "120")))
+except ValueError:
+    RAILWAY_CHECK_INTERVAL = 120
+
+ENABLE_CLOUD_DIGEST_SCHEDULER = _env_bool("ENABLE_CLOUD_DIGEST_SCHEDULER", True)
+
+_raw_threads_profile = os.getenv("THREADS_PROFILE_DIR", ".threads_profile").strip() or ".threads_profile"
+THREADS_PROFILE_DIR = (
+    _raw_threads_profile
+    if os.path.isabs(_raw_threads_profile)
+    else os.path.join(BASE_DIR, _raw_threads_profile)
+)
+THREADS_HEADLESS = _env_bool("THREADS_HEADLESS", True)
+THREADS_BROWSER_CHANNEL = os.getenv("THREADS_BROWSER_CHANNEL", "").strip() or None
+try:
+    THREADS_MAX_POSTS = max(1, min(60, int(os.getenv("THREADS_MAX_POSTS", "25"))))
+except ValueError:
+    THREADS_MAX_POSTS = 25
