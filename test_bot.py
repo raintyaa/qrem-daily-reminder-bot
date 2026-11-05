@@ -924,6 +924,56 @@ def test_digest_scheduler_isolation():
 
     print("[OK] Scheduler AI Digest (07:00 WIB, anti-duplikat, & isolasi error) terverifikasi.")
 
+def test_threads_post_parser():
+    """Memverifikasi parser & deduplikasi postingan Home Feed Threads lokal (tanpa perlu Playwright)"""
+    from threads_scraper import extract_threads_post_id, parse_threads_posts
+
+    assert extract_threads_post_id("https://www.threads.net/@ai_dev/post/C9abc123_X") == "C9abc123_X"
+    assert extract_threads_post_id("/@builder/post/XYZ999") == "XYZ999"
+    assert extract_threads_post_id("https://www.threads.net/@builder") is None
+
+    raw_posts = [
+        # Terlalu pendek (noise tombol/UI) -> harus diabaikan
+        {"username": "ui", "text": "Like Reply", "url": "/@ui/post/SHORT1"},
+        # URL relatif & username kosong -> harus dinormalisasi & diekstrak dari URL
+        {
+            "username": "",
+            "text": "Gemini 2.5 Flash gratisnya sekarang makin lega buat prototype bot.",
+            "url": "/@rakha_ai/post/POST001",
+            "timestamp": "2026-11-05T06:00:00Z",
+        },
+        # Duplikat post ID (domain threads.com vs threads.net) -> harus tersaring
+        {
+            "username": "rakha_ai",
+            "text": "Gemini 2.5 Flash gratisnya sekarang makin lega buat prototype bot.",
+            "url": "https://www.threads.com/@rakha_ai/post/POST001/",
+            "timestamp": "2026-11-05T06:00:00Z",
+        },
+        # Item kedua yang valid
+        {
+            "username": "opensource_id",
+            "text": "Model open-weight baru rilis dengan benchmark coding sangat kompetitif!",
+            "url": "https://www.threads.net/@opensource_id/post/POST002",
+            "timestamp": "2026-11-05T06:30:00Z",
+        },
+        # Item ketiga yang valid (untuk uji batas max_posts=2)
+        {
+            "username": "deals_ai",
+            "text": "Kredit API gratis $10 untuk developer baru minggu ini!",
+            "url": "https://www.threads.net/@deals_ai/post/POST003",
+            "timestamp": "2026-11-05T06:45:00Z",
+        },
+    ]
+
+    parsed = parse_threads_posts(raw_posts, max_posts=2)
+    assert len(parsed) == 2, f"Harusnya terpotong ke max_posts=2 setelah deduplikasi, dapat {len(parsed)}"
+    assert parsed[0]["id"] == "threads_home:POST001"
+    assert parsed[0]["source"] == "Threads Home (@rakha_ai)"
+    assert parsed[0]["url"] == "https://www.threads.net/@rakha_ai/post/POST001"
+    assert parsed[1]["id"] == "threads_home:POST002"
+
+    print("[OK] Parser & deduplikasi postingan Threads lokal terverifikasi.")
+
 if __name__ == "__main__":
     test_handlers()
     test_jadwal_data()
@@ -941,4 +991,5 @@ if __name__ == "__main__":
     test_scraper_multi_source()
     test_analyzer_gemini_and_format()
     test_digest_scheduler_isolation()
+    test_threads_post_parser()
     print("[OK] Seluruh self-check pengujian berhasil!")
