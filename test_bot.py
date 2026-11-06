@@ -974,6 +974,140 @@ def test_threads_post_parser():
 
     print("[OK] Parser & deduplikasi postingan Threads lokal terverifikasi.")
 
+def test_local_digest_schedule_and_send():
+    """Memverifikasi jadwal catch-up lokal, kirim HTTP Telegram tanpa 409 Conflict, & isolasi error Threads"""
+    import asyncio
+    import json
+    from datetime import datetime
+    import httpx
+    from config import AI_DIGEST_HOUR, AI_DIGEST_MINUTE, DIGEST_STATE_FILE, WIB
+    from local_digest import run_local_digest, send_telegram_html, should_run_daily_digest
+    from scraper import collect_all_sources
+    from storage import load_digest_state
+    from threads_scraper import ThreadsAuthError
+
+    backup = None
+    if os.path.exists(DIGEST_STATE_FILE):
+        with open(DIGEST_STATE_FILE, "r", encoding="utf-8") as f:
+            backup = f.read()
+        os.remove(DIGEST_STATE_FILE)
+
+    try:
+        # 1. Uji logika catch-up jadwal harian
+        empty_state = {"seen_ids": [], "topics": ["Gemini"], "last_sent_date": None}
+        before_target = datetime(2026, 11, 6, (AI_DIGEST_HOUR - 1) % 24, 59, tzinfo=WIB)
+        exact_target = datetime(2026, 11, 6, AI_DIGEST_HOUR, AI_DIGEST_MINUTE, tzinfo=WIB)
+        catchup_time = datetime(2026, 11, 6, 10, 30, tzinfo=WIB)
+        next_day = datetime(2026, 11, 7, 8, 0, tzinfo=WIB)
+
+        assert should_run_daily_digest(before_target, empty_state) is False
+        assert should_run_daily_digest(exact_target, empty_state) is True
+        assert should_run_daily_digest(catchup_time, empty_state) is True
+
+        already_sent_state = {"seen_ids": [], "topics": ["Gemini"], "last_sent_date": "2026-11-06"}
+        assert should_run_daily_digest(catchup_time, already_sent_state) is False
+        assert should_run_daily_digest(next_day, already_sent_state) is True
+
+        # 2. Uji alur end-to-end run_local_digest dengan mock send_telegram_html
+        captured_requests = []
+
+        def mock_tg_handler(request: httpx.Request) -> httpx.Response:
+            body = json.loads(request.content.decode("utf-8"))
+            captured_requests.append({"url": str(request.url), "body": body})
+            return httpx.Response(200, text=json.dumps({"ok": True, "result": {"message_id": 1}}))
+
+        async def _fake_collector(topics=None, include_local_threads=False):
+            return (
+                [
+                    {
+                        "id": "threads_home:ABC1",
+                        "source": "Threads Home (@rakha)",
+                        "title": "Info Promo Gemini API",
+                        "url": "https://www.threads.net/@rakha/post/ABC1",
+                    }
+                ],
+                [],
+            )
+
+        async def _fake_summarizer(items, date_label=None):
+            return (f"<b>Local Digest {date_label}</b>", True)
+
+        async def _mock_sender(token, chat_id, text):
+            transport = httpx.MockTransport(mock_tg_handler)
+            async with httpx.AsyncClient(transport=transport) as client:
+                return await send_telegram_html(token, chat_id, text, client=client)
+
+        res = asyncio.run(
+            run_local_digest(
+                force=False,
+                include_threads=True,
+                now=catchup_time,
+                token="123456:DUMMY_TOKEN",
+                collector=_fake_collector,
+                summarizer=_fake_summarizer,
+                sender=_mock_sender,
+            )
+        )
+        assert res["ran"] is True and res["sent"] is True and res["items_count"] == 1
+        assert len(captured_requests) >= 1
+        assert "api.telegram.org/bot123456:DUMMY_TOKEN/sendMessage" in captured_requests[0]["url"]
+        assert captured_requests[0]["body"]["parse_mode"] == "HTML"
+        assert captured_requests[0]["body"]["disable_web_page_preview"] is True
+
+        state = load_digest_state()
+        assert state["last_sent_date"] == "2026-11-06"
+        assert "threads_home:ABC1" in state["seen_ids"]
+
+        # Panggilan ulang di hari sama (tanpa force) harus skip
+        res_skip = asyncio.run(
+            run_local_digest(
+                force=False,
+                now=catchup_time,
+                token="123456:DUMMY_TOKEN",
+                collector=_fake_collector,
+                summarizer=_fake_summarizer,
+                sender=_mock_sender,
+            )
+        )
+        assert res_skip["ran"] is False and res_skip["sent"] is False
+
+        # 3. Uji isolasi error di collect_all_sources saat fetcher Threads lokal gagal
+        def mock_net_ok(request: httpx.Request) -> httpx.Response:
+            url = str(request.url)
+            if "hn.algolia.com" in url:
+                return httpx.Response(200, text=json.dumps({
+                    "hits": [{"objectID": "555", "title": "AI Story", "url": "https://hn.example.com/555", "points": 99}]
+                }))
+            if "news.google.com" in url:
+                return httpx.Response(200, text='<?xml version="1.0"?><rss version="2.0"><channel></channel></rss>')
+            return httpx.Response(404, text="Not Found")
+
+        async def _failing_threads():
+            raise ThreadsAuthError("Sesi login Threads kedaluwarsa")
+
+        async def _run_isolated():
+            transport = httpx.MockTransport(mock_net_ok)
+            async with httpx.AsyncClient(transport=transport) as client:
+                return await collect_all_sources(
+                    topics=["Gemini"],
+                    client=client,
+                    subreddits=(),
+                    include_local_threads=True,
+                    local_threads_fetcher=_failing_threads,
+                )
+
+        items_iso, errs_iso = asyncio.run(_run_isolated())
+        assert any("Threads Home (Lokal)" in e for e in errs_iso)
+        assert any(i["id"] == "hn:555" for i in items_iso)
+    finally:
+        if backup is not None:
+            with open(DIGEST_STATE_FILE, "w", encoding="utf-8") as f:
+                f.write(backup)
+        elif os.path.exists(DIGEST_STATE_FILE):
+            os.remove(DIGEST_STATE_FILE)
+
+    print("[OK] Jadwal catch-up harian & pengirim Telegram local_digest terverifikasi.")
+
 if __name__ == "__main__":
     test_handlers()
     test_jadwal_data()
@@ -992,4 +1126,5 @@ if __name__ == "__main__":
     test_analyzer_gemini_and_format()
     test_digest_scheduler_isolation()
     test_threads_post_parser()
+    test_local_digest_schedule_and_send()
     print("[OK] Seluruh self-check pengujian berhasil!")
