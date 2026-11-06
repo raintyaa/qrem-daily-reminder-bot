@@ -309,6 +309,8 @@ async def collect_all_sources(
     topics: list | None = None,
     client: httpx.AsyncClient | None = None,
     subreddits: tuple = DEFAULT_REDDIT_SUBS,
+    include_local_threads: bool = False,
+    local_threads_fetcher=None,
 ) -> tuple:
     """
     Menarik data dari seluruh sumber secara paralel dengan isolasi error per sumber.
@@ -318,13 +320,22 @@ async def collect_all_sources(
     owns_client = client is None
     http_client = client if client is not None else build_http_client()
 
+    async def _fetch_local_threads() -> list:
+        if not include_local_threads:
+            return []
+        if local_threads_fetcher is not None:
+            return await local_threads_fetcher()
+        from threads_scraper import scrape_threads_home_feed
+        return await scrape_threads_home_feed()
+
     try:
-        gnews_res, threads_res, apify_res, reddit_res, hn_res = await asyncio.gather(
+        gnews_res, threads_res, apify_res, reddit_res, hn_res, local_threads_res = await asyncio.gather(
             fetch_google_news_id(http_client, active_topics),
             fetch_threads_rss(http_client, active_topics),
             fetch_apify_threads(http_client, active_topics),
             fetch_reddit_feeds(http_client, subreddits=subreddits),
             fetch_hackernews_stories(http_client),
+            _fetch_local_threads(),
             return_exceptions=True,
         )
     finally:
@@ -339,6 +350,7 @@ async def collect_all_sources(
         ("Threads RSS", threads_res),
         ("Threads Apify", apify_res),
         ("Hacker News", hn_res),
+        ("Threads Home (Lokal)", local_threads_res),
     ):
         if isinstance(result, Exception):
             errors.append(f"{label}: {result}")
