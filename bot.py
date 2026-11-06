@@ -16,6 +16,7 @@ from config import (
     AGENDA_FILE,
     RUTINITAS_SELESAI_FILE,
     CONFIG_FILE,
+    ENABLE_CLOUD_DIGEST_SCHEDULER,
     get_now_wib,
 )
 
@@ -91,7 +92,10 @@ from handlers import (
 async def post_init(application) -> None:
     """Otomatis dijalankan saat bot aktif untuk menyalakan background scheduler task secara terpisah"""
     asyncio.create_task(auto_reminder_loop(application))
-    asyncio.create_task(ai_digest_loop(application))
+    if ENABLE_CLOUD_DIGEST_SCHEDULER:
+        asyncio.create_task(ai_digest_loop(application))
+    else:
+        print("[Bot] Cloud AI Digest scheduler dinonaktifkan (dikelola worker lokal).")
 
 
 def build_app(token: str):
