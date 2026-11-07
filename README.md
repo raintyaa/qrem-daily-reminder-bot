@@ -71,7 +71,10 @@ Daily Reminder Bot/
 ├── config.py             # Zona waktu WIB, konstanta hari, env Gemini, & path file JSON
 ├── storage.py            # Logika baca/tulis JSON (jadwal, tugas, todo, agenda, subscriber, digest state)
 ├── scraper.py            # Multi-source collector ringan (Google News ID, Threads, Reddit, HN Algolia)
+├── threads_scraper.py    # Scraper lokal Home Feed Threads via Playwright persistent profile
 ├── analyzer.py           # Perangkum berita AI berbasis Gemini REST API & formatter HTML Telegram
+├── local_digest.py       # Runner lokal AI Digest (catch-up 07:00 WIB & kirim HTTP Telegram)
+├── local_launcher.py     # Worker hybrid & auto-failover Railway -> bot.py lokal saat Railway mati
 ├── utils.py              # Fungsi pembantu (validasi jam, format tanggal, daily briefing)
 ├── scheduler.py          # Background loop (pengingat kuliah/tugas + ai_digest_loop terpisah jam 07:00 WIB)
 ├── server.py             # Server mini HTTP health-check untuk monitoring cloud
@@ -83,10 +86,13 @@ Daily Reminder Bot/
 │   ├── todo.py           # /todo, /edittodo, /listtodo, /berestodo
 │   ├── agenda.py         # /tambahagenda, /agenda, /hapusagenda
 │   └── digest.py         # /aidigest, /pantau, /listpantau, /hapuspantau
+├── scripts/
+│   └── setup_windows_task.ps1 # Installer Windows Task Scheduler (autostart saat laptop menyala)
 ├── jadwal.json           # Data jadwal kuliah & rutinitas harian
 ├── keep_alive.sh         # Script auto-restart utilitas
-├── requirements.txt      # Daftar pustaka dependency Python
-├── test_bot.py           # Suite pengujian otomatis (16 test suite)
+├── requirements.txt      # Daftar pustaka dependency Python (ringan untuk Railway)
+├── requirements-local.txt # Dependency tambahan khusus laptop lokal (Playwright Threads)
+├── test_bot.py           # Suite pengujian otomatis (19 test suite)
 └── Documentation/        # Dokumentasi tangkapan layar pengujian & notifikasi
 ```
 
@@ -130,6 +136,34 @@ python test_bot.py
 # Jalankan bot
 python bot.py
 ```
+
+---
+
+## 💻 Mode Hybrid (Scraping Threads Lokal + Auto-Failover Railway)
+
+Mode ini memungkinkan **scraping Home Feed Threads** berjalan aman dari IP laptop lokal saat laptop menyala, sekaligus menjadi **cadangan otomatis (*auto-failover*)** untuk Daily Reminder apabila server Railway sedang tidak aktif:
+
+1. **Pasang dependency lokal** (Playwright tidak dimasukkan ke `requirements.txt` agar container Railway tetap ringan):
+   ```bash
+   pip install -r requirements-local.txt
+   playwright install chromium
+   # Atau isi THREADS_BROWSER_CHANNEL=msedge di .env untuk memakai Edge bawaan Windows
+   ```
+2. **Login Threads sekali saja** (sesi tersimpan aman di folder lokal `.threads_profile/` yang di-gitignore):
+   ```bash
+   python threads_scraper.py --login
+   ```
+3. **Jalankan Worker Hybrid di laptop:**
+   ```bash
+   python local_launcher.py
+   ```
+   * Jika `RAILWAY_HEALTH_URL` kosong atau tidak merespons (`down`), `local_launcher.py` otomatis menyalakan `bot.py` lokal sebagai cadangan Daily Reminder.
+   * Begitu Railway kembali aktif (`200 OK`), bot lokal otomatis dimatikan agar tidak terjadi bentrok `409 Conflict` di Telegram, sementara AI Digest (+ Home Feed Threads) tetap dikirim sekali per hari (catch-up setelah jam `07:00 WIB`).
+4. **Opsional — Autostart otomatis saat Windows login:**
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File scripts\setup_windows_task.ps1
+   ```
+   *(Gunakan `-Uninstall` untuk mencopot task `QremHybridWorker` kapan saja.)*
 
 ---
 
