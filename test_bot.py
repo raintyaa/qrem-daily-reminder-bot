@@ -924,6 +924,291 @@ def test_digest_scheduler_isolation():
 
     print("[OK] Scheduler AI Digest (07:00 WIB, anti-duplikat, & isolasi error) terverifikasi.")
 
+def test_threads_post_parser():
+    """Memverifikasi parser & deduplikasi postingan Home Feed Threads lokal (tanpa perlu Playwright)"""
+    from threads_scraper import extract_threads_post_id, parse_threads_posts
+
+    assert extract_threads_post_id("https://www.threads.net/@ai_dev/post/C9abc123_X") == "C9abc123_X"
+    assert extract_threads_post_id("/@builder/post/XYZ999") == "XYZ999"
+    assert extract_threads_post_id("https://www.threads.net/@builder") is None
+
+    raw_posts = [
+        # Terlalu pendek (noise tombol/UI) -> harus diabaikan
+        {"username": "ui", "text": "Like Reply", "url": "/@ui/post/SHORT1"},
+        # URL relatif & username kosong -> harus dinormalisasi & diekstrak dari URL
+        {
+            "username": "",
+            "text": "Gemini 2.5 Flash gratisnya sekarang makin lega buat prototype bot.",
+            "url": "/@rakha_ai/post/POST001",
+            "timestamp": "2026-11-05T06:00:00Z",
+        },
+        # Duplikat post ID (domain threads.com vs threads.net) -> harus tersaring
+        {
+            "username": "rakha_ai",
+            "text": "Gemini 2.5 Flash gratisnya sekarang makin lega buat prototype bot.",
+            "url": "https://www.threads.com/@rakha_ai/post/POST001/",
+            "timestamp": "2026-11-05T06:00:00Z",
+        },
+        # Item kedua yang valid
+        {
+            "username": "opensource_id",
+            "text": "Model open-weight baru rilis dengan benchmark coding sangat kompetitif!",
+            "url": "https://www.threads.net/@opensource_id/post/POST002",
+            "timestamp": "2026-11-05T06:30:00Z",
+        },
+        # Item ketiga yang valid (untuk uji batas max_posts=2)
+        {
+            "username": "deals_ai",
+            "text": "Kredit API gratis $10 untuk developer baru minggu ini!",
+            "url": "https://www.threads.net/@deals_ai/post/POST003",
+            "timestamp": "2026-11-05T06:45:00Z",
+        },
+    ]
+
+    parsed = parse_threads_posts(raw_posts, max_posts=2)
+    assert len(parsed) == 2, f"Harusnya terpotong ke max_posts=2 setelah deduplikasi, dapat {len(parsed)}"
+    assert parsed[0]["id"] == "threads_home:POST001"
+    assert parsed[0]["source"] == "Threads Home (@rakha_ai)"
+    assert parsed[0]["url"] == "https://www.threads.net/@rakha_ai/post/POST001"
+    assert parsed[1]["id"] == "threads_home:POST002"
+
+    print("[OK] Parser & deduplikasi postingan Threads lokal terverifikasi.")
+
+def test_local_digest_schedule_and_send():
+    """Memverifikasi jadwal catch-up lokal, kirim HTTP Telegram tanpa 409 Conflict, & isolasi error Threads"""
+    import asyncio
+    import json
+    from datetime import datetime
+    import httpx
+    from config import AI_DIGEST_HOUR, AI_DIGEST_MINUTE, DIGEST_STATE_FILE, WIB
+    from local_digest import run_local_digest, send_telegram_html, should_run_daily_digest
+    from scraper import collect_all_sources
+    from storage import load_digest_state
+    from threads_scraper import ThreadsAuthError
+
+    backup = None
+    if os.path.exists(DIGEST_STATE_FILE):
+        with open(DIGEST_STATE_FILE, "r", encoding="utf-8") as f:
+            backup = f.read()
+        os.remove(DIGEST_STATE_FILE)
+
+    try:
+        # 1. Uji logika catch-up jadwal harian
+        empty_state = {"seen_ids": [], "topics": ["Gemini"], "last_sent_date": None}
+        before_target = datetime(2026, 11, 6, (AI_DIGEST_HOUR - 1) % 24, 59, tzinfo=WIB)
+        exact_target = datetime(2026, 11, 6, AI_DIGEST_HOUR, AI_DIGEST_MINUTE, tzinfo=WIB)
+        catchup_time = datetime(2026, 11, 6, 10, 30, tzinfo=WIB)
+        next_day = datetime(2026, 11, 7, 8, 0, tzinfo=WIB)
+
+        assert should_run_daily_digest(before_target, empty_state) is False
+        assert should_run_daily_digest(exact_target, empty_state) is True
+        assert should_run_daily_digest(catchup_time, empty_state) is True
+
+        already_sent_state = {"seen_ids": [], "topics": ["Gemini"], "last_sent_date": "2026-11-06"}
+        assert should_run_daily_digest(catchup_time, already_sent_state) is False
+        assert should_run_daily_digest(next_day, already_sent_state) is True
+
+        # 2. Uji alur end-to-end run_local_digest dengan mock send_telegram_html
+        captured_requests = []
+
+        def mock_tg_handler(request: httpx.Request) -> httpx.Response:
+            body = json.loads(request.content.decode("utf-8"))
+            captured_requests.append({"url": str(request.url), "body": body})
+            return httpx.Response(200, text=json.dumps({"ok": True, "result": {"message_id": 1}}))
+
+        async def _fake_collector(topics=None, include_local_threads=False):
+            return (
+                [
+                    {
+                        "id": "threads_home:ABC1",
+                        "source": "Threads Home (@rakha)",
+                        "title": "Info Promo Gemini API",
+                        "url": "https://www.threads.net/@rakha/post/ABC1",
+                    }
+                ],
+                [],
+            )
+
+        async def _fake_summarizer(items, date_label=None):
+            return (f"<b>Local Digest {date_label}</b>", True)
+
+        async def _mock_sender(token, chat_id, text):
+            transport = httpx.MockTransport(mock_tg_handler)
+            async with httpx.AsyncClient(transport=transport) as client:
+                return await send_telegram_html(token, chat_id, text, client=client)
+
+        res = asyncio.run(
+            run_local_digest(
+                force=False,
+                include_threads=True,
+                now=catchup_time,
+                token="123456:DUMMY_TOKEN",
+                collector=_fake_collector,
+                summarizer=_fake_summarizer,
+                sender=_mock_sender,
+            )
+        )
+        assert res["ran"] is True and res["sent"] is True and res["items_count"] == 1
+        assert len(captured_requests) >= 1
+        assert "api.telegram.org/bot123456:DUMMY_TOKEN/sendMessage" in captured_requests[0]["url"]
+        assert captured_requests[0]["body"]["parse_mode"] == "HTML"
+        assert captured_requests[0]["body"]["disable_web_page_preview"] is True
+
+        state = load_digest_state()
+        assert state["last_sent_date"] == "2026-11-06"
+        assert "threads_home:ABC1" in state["seen_ids"]
+
+        # Panggilan ulang di hari sama (tanpa force) harus skip
+        res_skip = asyncio.run(
+            run_local_digest(
+                force=False,
+                now=catchup_time,
+                token="123456:DUMMY_TOKEN",
+                collector=_fake_collector,
+                summarizer=_fake_summarizer,
+                sender=_mock_sender,
+            )
+        )
+        assert res_skip["ran"] is False and res_skip["sent"] is False
+
+        # 3. Uji isolasi error di collect_all_sources saat fetcher Threads lokal gagal
+        def mock_net_ok(request: httpx.Request) -> httpx.Response:
+            url = str(request.url)
+            if "hn.algolia.com" in url:
+                return httpx.Response(200, text=json.dumps({
+                    "hits": [{"objectID": "555", "title": "AI Story", "url": "https://hn.example.com/555", "points": 99}]
+                }))
+            if "news.google.com" in url:
+                return httpx.Response(200, text='<?xml version="1.0"?><rss version="2.0"><channel></channel></rss>')
+            return httpx.Response(404, text="Not Found")
+
+        async def _failing_threads():
+            raise ThreadsAuthError("Sesi login Threads kedaluwarsa")
+
+        async def _run_isolated():
+            transport = httpx.MockTransport(mock_net_ok)
+            async with httpx.AsyncClient(transport=transport) as client:
+                return await collect_all_sources(
+                    topics=["Gemini"],
+                    client=client,
+                    subreddits=(),
+                    include_local_threads=True,
+                    local_threads_fetcher=_failing_threads,
+                )
+
+        items_iso, errs_iso = asyncio.run(_run_isolated())
+        assert any("Threads Home (Lokal)" in e for e in errs_iso)
+        assert any(i["id"] == "hn:555" for i in items_iso)
+    finally:
+        if backup is not None:
+            with open(DIGEST_STATE_FILE, "w", encoding="utf-8") as f:
+                f.write(backup)
+        elif os.path.exists(DIGEST_STATE_FILE):
+            os.remove(DIGEST_STATE_FILE)
+
+    print("[OK] Jadwal catch-up harian & pengirim Telegram local_digest terverifikasi.")
+
+def test_hybrid_launcher_failover():
+    """Memverifikasi health-check Railway & transisi failover HybridLauncher tanpa bentrok 409 Conflict"""
+    import asyncio
+    import httpx
+    from local_launcher import HybridLauncher, is_railway_healthy
+
+    # 1. Uji is_railway_healthy pada berbagai respons
+    assert asyncio.run(is_railway_healthy("")) is False
+
+    async def _check_status(status_code: int | None):
+        def _handler(request: httpx.Request) -> httpx.Response:
+            if status_code is None:
+                raise httpx.ConnectError("Connection refused", request=request)
+            return httpx.Response(status_code, text="ok")
+
+        transport = httpx.MockTransport(_handler)
+        async with httpx.AsyncClient(transport=transport) as client:
+            return await is_railway_healthy("https://qrem.example/health", client=client)
+
+    assert asyncio.run(_check_status(200)) is True
+    assert asyncio.run(_check_status(503)) is False
+    assert asyncio.run(_check_status(None)) is False
+
+    # 2. Uji transisi state HybridLauncher.tick()
+    class _FakeProcess:
+        def __init__(self):
+            self._alive = True
+            self.terminated = False
+
+        def poll(self):
+            return None if self._alive else 0
+
+        def terminate(self):
+            self.terminated = True
+            self._alive = False
+
+        def kill(self):
+            self._alive = False
+
+        def wait(self, timeout=None):
+            self._alive = False
+            return 0
+
+    spawned = []
+
+    def _fake_starter():
+        proc = _FakeProcess()
+        spawned.append(proc)
+        return proc
+
+    railway_state = {"up": False}
+    digest_fail = {"flag": False}
+
+    async def _fake_health(_url):
+        return railway_state["up"]
+
+    async def _fake_digest(force=False, include_threads=True):
+        if digest_fail["flag"]:
+            raise RuntimeError("Simulasi error digest")
+        return {"ran": False, "sent": False, "items_count": 0, "reason": "ok"}
+
+    launcher = HybridLauncher(
+        health_url="https://qrem.example/health",
+        check_interval=30,
+        health_checker=_fake_health,
+        digest_runner=_fake_digest,
+        process_starter=_fake_starter,
+    )
+
+    # Siklus A: Railway mati -> bot lokal menyala (1 proses)
+    res_a = asyncio.run(launcher.tick())
+    assert res_a["mode"] == "local_fallback"
+    assert res_a["local_bot_running"] is True
+    assert len(spawned) == 1
+
+    # Siklus B: Railway masih mati -> tidak menyalakan proses ganda
+    res_b = asyncio.run(launcher.tick())
+    assert res_b["mode"] == "local_fallback"
+    assert res_b["local_bot_running"] is True
+    assert len(spawned) == 1
+
+    # Siklus C: Railway aktif kembali -> bot lokal dimatikan bersih (anti 409 Conflict)
+    railway_state["up"] = True
+    res_c = asyncio.run(launcher.tick())
+    assert res_c["mode"] == "cloud_active"
+    assert res_c["local_bot_running"] is False
+    assert spawned[0].terminated is True
+
+    # Siklus D: Digest error tetap terisolasi, failover check tetap berjalan normal
+    railway_state["up"] = False
+    digest_fail["flag"] = True
+    res_d = asyncio.run(launcher.tick())
+    assert res_d["mode"] == "local_fallback"
+    assert res_d["local_bot_running"] is True
+    assert len(spawned) == 2
+
+    launcher.stop_local_bot()
+    assert launcher.is_local_bot_running() is False
+
+    print("[OK] Health-check Railway & transisi failover HybridLauncher terverifikasi.")
+
 if __name__ == "__main__":
     test_handlers()
     test_jadwal_data()
@@ -941,4 +1226,7 @@ if __name__ == "__main__":
     test_scraper_multi_source()
     test_analyzer_gemini_and_format()
     test_digest_scheduler_isolation()
+    test_threads_post_parser()
+    test_local_digest_schedule_and_send()
+    test_hybrid_launcher_failover()
     print("[OK] Seluruh self-check pengujian berhasil!")
