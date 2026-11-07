@@ -1,5 +1,7 @@
+import argparse
 import asyncio
 import os
+import signal
 import subprocess
 import sys
 
@@ -7,6 +9,7 @@ import httpx
 
 from config import BASE_DIR, RAILWAY_CHECK_INTERVAL, RAILWAY_HEALTH_URL
 from local_digest import run_local_digest
+from threads_scraper import has_saved_threads_profile
 
 
 async def is_railway_healthy(
@@ -156,3 +159,70 @@ class HybridLauncher:
                     await asyncio.sleep(self.check_interval)
         finally:
             self.stop_local_bot()
+
+
+def _print_startup_banner(launcher: HybridLauncher, run_once: bool) -> None:
+    """Menampilkan ringkasan status konfigurasi Mode Hybrid saat worker dimulai"""
+    health_status = launcher.health_url if launcher.health_url else "(kosong -> fallback lokal otomatis)"
+    threads_status = "aktif (profil tersimpan)" if (launcher.include_threads and has_saved_threads_profile()) else (
+        "belum login (jalankan threads_scraper.py --login)" if launcher.include_threads else "dinonaktifkan (--no-threads)"
+    )
+    print("=== Qrem Hybrid Worker ===")
+    print(f"Mode            : {'1x tick (--once)' if run_once else f'Daemon (interval {launcher.check_interval}s)'}")
+    print(f"Failover Railway: {'Aktif' if launcher.enable_failover else 'Nonaktif (--no-failover)'}")
+    print(f"Railway Health  : {health_status}")
+    print(f"Threads Lokal   : {threads_status}")
+    print("==========================")
+
+
+async def _run_cli_async(args) -> None:
+    launcher = HybridLauncher(
+        check_interval=args.interval,
+        include_threads=not args.no_threads,
+        enable_failover=not args.no_failover,
+    )
+    _print_startup_banner(launcher, run_once=args.once)
+
+    if args.once:
+        try:
+            result = await launcher.tick()
+            print(f"[Launcher] Hasil 1x siklus: {result}")
+        finally:
+            launcher.stop_local_bot()
+        return
+
+    stop_event = asyncio.Event()
+
+    def _request_shutdown(_signum, _frame):
+        print("\n[Launcher] Sinyal berhenti diterima, mematikan worker & bot lokal...")
+        stop_event.set()
+
+    for sig_name in ("SIGINT", "SIGTERM"):
+        sig = getattr(signal, sig_name, None)
+        if sig is not None:
+            try:
+                signal.signal(sig, _request_shutdown)
+            except Exception:
+                pass
+
+    await launcher.run_forever(stop_event=stop_event)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        description="Launcher Hybrid Qrem: scraping Threads lokal + AI Digest + Auto-Failover Railway."
+    )
+    parser.add_argument("--once", action="store_true", help="Jalankan 1 siklus digest & cek failover lalu keluar.")
+    parser.add_argument("--no-threads", action="store_true", help="Lewati scraping Home Feed Threads lokal.")
+    parser.add_argument("--no-failover", action="store_true", help="Jangan nyalakan bot.py fallback lokal.")
+    parser.add_argument("--interval", type=int, default=RAILWAY_CHECK_INTERVAL, help="Interval cek Railway (detik, min 15).")
+    args = parser.parse_args()
+
+    try:
+        asyncio.run(_run_cli_async(args))
+    except KeyboardInterrupt:
+        print("\n[Launcher] Dihentikan oleh pengguna.")
+
+
+if __name__ == "__main__":
+    main()
