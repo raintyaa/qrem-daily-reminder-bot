@@ -1108,6 +1108,107 @@ def test_local_digest_schedule_and_send():
 
     print("[OK] Jadwal catch-up harian & pengirim Telegram local_digest terverifikasi.")
 
+def test_hybrid_launcher_failover():
+    """Memverifikasi health-check Railway & transisi failover HybridLauncher tanpa bentrok 409 Conflict"""
+    import asyncio
+    import httpx
+    from local_launcher import HybridLauncher, is_railway_healthy
+
+    # 1. Uji is_railway_healthy pada berbagai respons
+    assert asyncio.run(is_railway_healthy("")) is False
+
+    async def _check_status(status_code: int | None):
+        def _handler(request: httpx.Request) -> httpx.Response:
+            if status_code is None:
+                raise httpx.ConnectError("Connection refused", request=request)
+            return httpx.Response(status_code, text="ok")
+
+        transport = httpx.MockTransport(_handler)
+        async with httpx.AsyncClient(transport=transport) as client:
+            return await is_railway_healthy("https://qrem.example/health", client=client)
+
+    assert asyncio.run(_check_status(200)) is True
+    assert asyncio.run(_check_status(503)) is False
+    assert asyncio.run(_check_status(None)) is False
+
+    # 2. Uji transisi state HybridLauncher.tick()
+    class _FakeProcess:
+        def __init__(self):
+            self._alive = True
+            self.terminated = False
+
+        def poll(self):
+            return None if self._alive else 0
+
+        def terminate(self):
+            self.terminated = True
+            self._alive = False
+
+        def kill(self):
+            self._alive = False
+
+        def wait(self, timeout=None):
+            self._alive = False
+            return 0
+
+    spawned = []
+
+    def _fake_starter():
+        proc = _FakeProcess()
+        spawned.append(proc)
+        return proc
+
+    railway_state = {"up": False}
+    digest_fail = {"flag": False}
+
+    async def _fake_health(_url):
+        return railway_state["up"]
+
+    async def _fake_digest(force=False, include_threads=True):
+        if digest_fail["flag"]:
+            raise RuntimeError("Simulasi error digest")
+        return {"ran": False, "sent": False, "items_count": 0, "reason": "ok"}
+
+    launcher = HybridLauncher(
+        health_url="https://qrem.example/health",
+        check_interval=30,
+        health_checker=_fake_health,
+        digest_runner=_fake_digest,
+        process_starter=_fake_starter,
+    )
+
+    # Siklus A: Railway mati -> bot lokal menyala (1 proses)
+    res_a = asyncio.run(launcher.tick())
+    assert res_a["mode"] == "local_fallback"
+    assert res_a["local_bot_running"] is True
+    assert len(spawned) == 1
+
+    # Siklus B: Railway masih mati -> tidak menyalakan proses ganda
+    res_b = asyncio.run(launcher.tick())
+    assert res_b["mode"] == "local_fallback"
+    assert res_b["local_bot_running"] is True
+    assert len(spawned) == 1
+
+    # Siklus C: Railway aktif kembali -> bot lokal dimatikan bersih (anti 409 Conflict)
+    railway_state["up"] = True
+    res_c = asyncio.run(launcher.tick())
+    assert res_c["mode"] == "cloud_active"
+    assert res_c["local_bot_running"] is False
+    assert spawned[0].terminated is True
+
+    # Siklus D: Digest error tetap terisolasi, failover check tetap berjalan normal
+    railway_state["up"] = False
+    digest_fail["flag"] = True
+    res_d = asyncio.run(launcher.tick())
+    assert res_d["mode"] == "local_fallback"
+    assert res_d["local_bot_running"] is True
+    assert len(spawned) == 2
+
+    launcher.stop_local_bot()
+    assert launcher.is_local_bot_running() is False
+
+    print("[OK] Health-check Railway & transisi failover HybridLauncher terverifikasi.")
+
 if __name__ == "__main__":
     test_handlers()
     test_jadwal_data()
@@ -1127,4 +1228,5 @@ if __name__ == "__main__":
     test_digest_scheduler_isolation()
     test_threads_post_parser()
     test_local_digest_schedule_and_send()
+    test_hybrid_launcher_failover()
     print("[OK] Seluruh self-check pengujian berhasil!")
