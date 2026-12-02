@@ -7,8 +7,18 @@ from config import (
     AGENDA_FILE,
     RUTINITAS_SELESAI_FILE,
     CONFIG_FILE,
+    DIGEST_STATE_FILE,
     get_now_wib,
 )
+
+DEFAULT_DIGEST_TOPICS = [
+    "AI gratis",
+    "model AI baru",
+    "promo AI",
+    "Claude",
+    "Gemini",
+]
+MAX_DIGEST_SEEN_IDS = 500
 
 def load_jadwal_data() -> dict:
     """Membaca data jadwal dan rutinitas dari jadwal.json"""
@@ -160,3 +170,86 @@ def register_subscriber(chat_id: int) -> None:
                 json.dump({"subscribers": subs}, f, indent=2)
         except Exception as e:
             print(f"Error menyimpan config.json: {e}")
+
+def load_digest_state() -> dict:
+    """Membaca state AI Digest (seen_ids, topics, last_sent_date) dari digest_state.json"""
+    default_state = {
+        "seen_ids": [],
+        "topics": list(DEFAULT_DIGEST_TOPICS),
+        "last_sent_date": None,
+    }
+    if not os.path.exists(DIGEST_STATE_FILE):
+        return default_state
+    try:
+        with open(DIGEST_STATE_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        if not isinstance(data, dict):
+            return default_state
+        seen_ids = data.get("seen_ids", [])
+        topics = data.get("topics")
+        if not isinstance(seen_ids, list):
+            seen_ids = []
+        if not isinstance(topics, list) or not topics:
+            topics = list(DEFAULT_DIGEST_TOPICS)
+        return {
+            "seen_ids": [str(x) for x in seen_ids if x],
+            "topics": [str(t).strip() for t in topics if str(t).strip()],
+            "last_sent_date": data.get("last_sent_date"),
+        }
+    except Exception as e:
+        print(f"Error membaca digest_state.json: {e}")
+        return default_state
+
+def save_digest_state(state: dict) -> bool:
+    """Menyimpan state AI Digest ke digest_state.json dengan batas jumlah seen_ids"""
+    seen_raw = state.get("seen_ids", [])
+    deduped_seen = list(dict.fromkeys(str(x) for x in seen_raw if x))
+    if len(deduped_seen) > MAX_DIGEST_SEEN_IDS:
+        deduped_seen = deduped_seen[-MAX_DIGEST_SEEN_IDS:]
+
+    topics_raw = state.get("topics", DEFAULT_DIGEST_TOPICS)
+    clean_topics = [str(t).strip() for t in topics_raw if str(t).strip()]
+    if not clean_topics:
+        clean_topics = list(DEFAULT_DIGEST_TOPICS)
+
+    payload = {
+        "seen_ids": deduped_seen,
+        "topics": clean_topics,
+        "last_sent_date": state.get("last_sent_date"),
+    }
+    try:
+        with open(DIGEST_STATE_FILE, "w", encoding="utf-8") as f:
+            json.dump(payload, f, indent=2, ensure_ascii=False)
+        return True
+    except Exception as e:
+        print(f"Error menyimpan digest_state.json: {e}")
+        return False
+
+def filter_unseen_items(items: list, state: dict | None = None) -> list:
+    """Menyaring item berita yang ID/URL-nya belum pernah dikirim sebelumnya"""
+    current_state = state if state is not None else load_digest_state()
+    seen = set(current_state.get("seen_ids", []))
+    unseen = []
+    for item in items:
+        item_id = str(item.get("id", "")).strip()
+        item_url = str(item.get("url", "")).strip()
+        if (item_id and item_id in seen) or (item_url and item_url in seen):
+            continue
+        unseen.append(item)
+    return unseen
+
+def mark_digest_items_seen(item_ids: list, state: dict | None = None, last_sent_date: str | None = None) -> dict:
+    """Menandai ID/URL item sudah pernah dikirim dan menyimpannya ke digest_state.json"""
+    current_state = state if state is not None else load_digest_state()
+    seen = list(current_state.get("seen_ids", []))
+    for raw_id in item_ids:
+        val = str(raw_id).strip()
+        if val and val not in seen:
+            seen.append(val)
+    if len(seen) > MAX_DIGEST_SEEN_IDS:
+        seen = seen[-MAX_DIGEST_SEEN_IDS:]
+    current_state["seen_ids"] = seen
+    if last_sent_date is not None:
+        current_state["last_sent_date"] = last_sent_date
+    save_digest_state(current_state)
+    return current_state
