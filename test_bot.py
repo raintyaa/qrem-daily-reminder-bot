@@ -544,6 +544,76 @@ def test_rutinitas_smart_features():
 
     print("[OK] 4 Fitur pintar rutinitas (reindex kronologis, auto-merge, conflict detection, auto-reindex hapus) terverifikasi.")
 
+def test_digest_state_and_topics():
+    """Memverifikasi penyimpanan state digest_state.json, deduplikasi ID, dan CRUD topik pantauan"""
+    from config import DIGEST_STATE_FILE
+    from storage import (
+        DEFAULT_DIGEST_TOPICS,
+        MAX_DIGEST_SEEN_IDS,
+        load_digest_state,
+        save_digest_state,
+        filter_unseen_items,
+        mark_digest_items_seen,
+        get_digest_topics,
+        add_digest_topic,
+        remove_digest_topic,
+    )
+
+    # Backup state lama jika ada
+    backup = None
+    if os.path.exists(DIGEST_STATE_FILE):
+        with open(DIGEST_STATE_FILE, "r", encoding="utf-8") as f:
+            backup = f.read()
+        os.remove(DIGEST_STATE_FILE)
+
+    try:
+        # 1. Default state saat file belum ada
+        state = load_digest_state()
+        assert state["seen_ids"] == []
+        assert state["topics"] == DEFAULT_DIGEST_TOPICS
+        assert state["last_sent_date"] is None
+
+        # 2. Deduplikasi item
+        sample_items = [
+            {"id": "hn:1", "url": "https://example.com/1", "title": "Model Baru"},
+            {"id": "hn:2", "url": "https://example.com/2", "title": "Promo AI Gratis"},
+        ]
+        assert len(filter_unseen_items(sample_items, state)) == 2
+        updated = mark_digest_items_seen(["hn:1"], state, last_sent_date="2026-12-02")
+        assert updated["last_sent_date"] == "2026-12-02"
+        remaining = filter_unseen_items(sample_items)
+        assert len(remaining) == 1 and remaining[0]["id"] == "hn:2"
+
+        # 3. Batas MAX_DIGEST_SEEN_IDS terjaga
+        many_ids = [f"id:{i}" for i in range(MAX_DIGEST_SEEN_IDS + 25)]
+        mark_digest_items_seen(many_ids)
+        reloaded = load_digest_state()
+        assert len(reloaded["seen_ids"]) == MAX_DIGEST_SEEN_IDS
+        assert reloaded["seen_ids"][-1] == f"id:{MAX_DIGEST_SEEN_IDS + 24}"
+
+        # 4. CRUD topik pantauan
+        ok, msg = add_digest_topic("DeepSeek")
+        assert ok and msg == "DeepSeek"
+        assert "DeepSeek" in get_digest_topics()
+
+        ok_dup, _ = add_digest_topic("deepseek")
+        assert not ok_dup, "Topik duplikat (case-insensitive) seharusnya ditolak!"
+
+        ok_del, removed = remove_digest_topic("DeepSeek")
+        assert ok_del and removed == "DeepSeek"
+        assert "DeepSeek" not in get_digest_topics()
+
+        ok_idx, removed_first = remove_digest_topic("1")
+        assert ok_idx and removed_first == DEFAULT_DIGEST_TOPICS[0]
+    finally:
+        if backup is not None:
+            with open(DIGEST_STATE_FILE, "w", encoding="utf-8") as f:
+                f.write(backup)
+        elif os.path.exists(DIGEST_STATE_FILE):
+            os.remove(DIGEST_STATE_FILE)
+
+    print("[OK] Logika state AI Digest, deduplikasi ID, & CRUD topik terverifikasi.")
+
 if __name__ == "__main__":
     test_handlers()
     test_jadwal_data()
@@ -557,4 +627,5 @@ if __name__ == "__main__":
     test_task_reminder_logic()
     test_daily_briefing()
     test_subscribers()
+    test_digest_state_and_topics()
     print("[OK] Seluruh self-check pengujian berhasil!")
