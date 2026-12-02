@@ -253,3 +253,57 @@ def mark_digest_items_seen(item_ids: list, state: dict | None = None, last_sent_
         current_state["last_sent_date"] = last_sent_date
     save_digest_state(current_state)
     return current_state
+
+def get_digest_topics() -> list:
+    """Mengembalikan daftar topik pantauan AI Digest yang aktif"""
+    return list(load_digest_state().get("topics", DEFAULT_DIGEST_TOPICS))
+
+def add_digest_topic(topic: str) -> tuple:
+    """Menambahkan topik pantauan baru ke digest_state.json"""
+    cleaned = " ".join(str(topic).strip().split())
+    if not cleaned:
+        return False, "Topik tidak boleh kosong."
+    if len(cleaned) > 60:
+        return False, "Topik terlalu panjang (maksimal 60 karakter)."
+
+    state = load_digest_state()
+    topics = list(state.get("topics", DEFAULT_DIGEST_TOPICS))
+    if any(t.lower() == cleaned.lower() for t in topics):
+        return False, f"Topik '{cleaned}' sudah ada dalam daftar pantauan."
+
+    topics.append(cleaned)
+    state["topics"] = topics
+    if not save_digest_state(state):
+        return False, "Gagal menyimpan topik ke digest_state.json."
+    return True, cleaned
+
+def remove_digest_topic(target: str) -> tuple:
+    """Menghapus topik pantauan berdasarkan nomor urut (1-based) atau nama topik"""
+    raw = str(target).strip()
+    if not raw:
+        return False, "Masukkan nomor atau nama topik yang ingin dihapus."
+
+    state = load_digest_state()
+    topics = list(state.get("topics", DEFAULT_DIGEST_TOPICS))
+    if len(topics) <= 1:
+        return False, "Minimal harus ada 1 topik pantauan aktif."
+
+    removed = None
+    clean_num = raw.lstrip("#")
+    if clean_num.isdigit():
+        idx = int(clean_num) - 1
+        if 0 <= idx < len(topics):
+            removed = topics.pop(idx)
+    else:
+        for i, t in enumerate(topics):
+            if t.lower() == raw.lower():
+                removed = topics.pop(i)
+                break
+
+    if removed is None:
+        return False, f"Topik '{raw}' tidak ditemukan."
+
+    state["topics"] = topics
+    if not save_digest_state(state):
+        return False, "Gagal menyimpan perubahan topik."
+    return True, removed
