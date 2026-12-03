@@ -75,3 +75,141 @@ def build_http_client() -> httpx.AsyncClient:
         follow_redirects=True,
         headers={"User-Agent": USER_AGENT},
     )
+
+
+def parse_rss_xml(xml_text: str, source_name: str, limit: int = 12) -> list:
+    """Mem-parsing RSS 2.0 maupun Atom XML menggunakan stdlib ElementTree"""
+    items = []
+    if not xml_text:
+        return items
+    try:
+        root = ET.fromstring(xml_text)
+    except ET.ParseError:
+        return items
+
+    # RSS 2.0 (<channel><item>...)
+    rss_items = root.findall(".//item")
+    if rss_items:
+        for node in rss_items[:limit]:
+            title = node.findtext("title") or ""
+            link = node.findtext("link") or ""
+            desc = node.findtext("description") or ""
+            pub = node.findtext("pubDate") or ""
+            guid = node.findtext("guid") or ""
+            item = normalize_item(
+                source=source_name,
+                title=title,
+                url=link,
+                snippet=desc,
+                published=pub,
+                item_id=guid or None,
+            )
+            if item:
+                items.append(item)
+        return items
+
+    # Atom (<feed><entry>...) - berguna untuk fallback Reddit .rss
+    ns = {"atom": "http://www.w3.org/2005/Atom"}
+    entries = root.findall("atom:entry", ns) or root.findall("entry")
+    for entry in entries[:limit]:
+        title = entry.findtext("atom:title", default="", namespaces=ns) or entry.findtext("title") or ""
+        link_el = entry.find("atom:link", ns)
+        if link_el is None:
+            link_el = entry.find("link")
+        link = link_el.attrib.get("href", "") if link_el is not None else ""
+        content = (
+            entry.findtext("atom:content", default="", namespaces=ns)
+            or entry.findtext("atom:summary", default="", namespaces=ns)
+            or entry.findtext("content")
+            or ""
+        )
+        updated = (
+            entry.findtext("atom:updated", default="", namespaces=ns)
+            or entry.findtext("updated")
+            or ""
+        )
+        entry_id = entry.findtext("atom:id", default="", namespaces=ns) or entry.findtext("id") or ""
+        item = normalize_item(
+            source=source_name,
+            title=title,
+            url=link,
+            snippet=content,
+            published=updated,
+            item_id=entry_id or None,
+        )
+        if item:
+            items.append(item)
+    return items
+
+
+async def fetch_google_news_id(client: httpx.AsyncClient, topics: list, limit: int = 12) -> list:
+    """Mengambil berita AI berbahasa Indonesia via Google News Search RSS"""
+    keywords = [t for t in topics if t and not t.startswith("@")][:8]
+    if not keywords:
+        keywords = ["AI gratis", "model AI baru", "promo AI", "Claude", "Gemini"]
+
+    query_expr = " OR ".join(f'"{k}"' if " " in k else k for k in keywords)
+    full_query = f"({query_expr}) when:2d"
+    url = (
+        "https://news.google.com/rss/search"
+        f"?q={quote_plus(full_query)}&hl=id&gl=ID&ceid=ID:id"
+    )
+    resp = await client.get(url)
+    resp.raise_for_status()
+    return parse_rss_xml(resp.text, source_name="Google News ID", limit=limit)
+
+
+async def fetch_threads_rss(client: httpx.AsyncClient, topics: list, limit: int = 8) -> list:
+    """Mengambil postingan publik Threads yang terindeks melalui Google News RSS"""
+    keywords = [t for t in topics if t and not t.startswith("@")][:6]
+    if not keywords:
+        keywords = ["AI", "Claude", "Gemini", "LLM", "promo AI", "AI gratis"]
+
+    kw_expr = " OR ".join(f'"{k}"' if " " in k else k for k in keywords)
+    full_query = f"(site:threads.net OR site:threads.com) ({kw_expr}) when:3d"
+    url = (
+        "https://news.google.com/rss/search"
+        f"?q={quote_plus(full_query)}&hl=id&gl=ID&ceid=ID:id"
+    )
+    resp = await client.get(url)
+    resp.raise_for_status()
+    return parse_rss_xml(resp.text, source_name="Threads", limit=limit)
+
+
+async def fetch_apify_threads(client: httpx.AsyncClient, topics: list, limit: int = 6) -> list:
+    """Opsional: mengambil postingan akun @threads via 1 HTTP request Apify bila APIFY_API_TOKEN diisi"""
+    handles = [t.lstrip("@").strip() for t in topics if isinstance(t, str) and t.startswith("@") and len(t) > 1]
+    if not APIFY_API_TOKEN or not handles:
+        return []
+
+    # ponytail: integrasi Apify opsional lewat 1 sync endpoint; upgrade ke actor spesifik jika diperlukan
+    endpoint = (
+        "https://api.apify.com/v2/acts/apify~threads-scraper/run-sync-get-dataset-items"
+        f"?token={quote_plus(APIFY_API_TOKEN)}&limit={limit}"
+    )
+    resp = await client.post(endpoint, json={"usernames": handles[:5], "maxPosts": limit})
+    resp.raise_for_status()
+    data = resp.json()
+    if not isinstance(data, list):
+        return []
+
+    items = []
+    for post in data[:limit]:
+        if not isinstance(post, dict):
+            continue
+        text = post.get("text") or post.get("caption") or ""
+        post_url = post.get("url") or post.get("permalink") or ""
+        username = post.get("username") or "threads"
+        post_id = post.get("id") or post.get("code")
+        item = normalize_item(
+            source=f"Threads @{username}",
+            title=text[:140] if text else f"Postingan @{username}",
+            url=post_url,
+            snippet=text,
+            published=str(post.get("takenAt") or post.get("timestamp") or ""),
+            score=int(post.get("likeCount") or 0),
+            item_id=f"threads:{post_id}" if post_id else None,
+        )
+        if item:
+            items.append(item)
+    return items
