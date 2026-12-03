@@ -614,6 +614,117 @@ def test_digest_state_and_topics():
 
     print("[OK] Logika state AI Digest, deduplikasi ID, & CRUD topik terverifikasi.")
 
+def test_scraper_multi_source():
+    """Memverifikasi multi-source scraper (Google News RSS, Threads, Reddit JSON/RSS fallback, HN Algolia) & isolasi error"""
+    import asyncio
+    import json
+    import httpx
+    from scraper import collect_all_sources
+
+    gnews_xml = """<?xml version="1.0" encoding="UTF-8"?>
+    <rss version="2.0"><channel>
+      <item>
+        <title>Gemini Free Tier Naik Kuota</title>
+        <link>https://news.example.com/gemini-free/</link>
+        <description>&lt;b&gt;Promo AI gratis&lt;/b&gt; untuk developer Indonesia.</description>
+        <pubDate>Thu, 03 Dec 2026 07:00:00 GMT</pubDate>
+      </item>
+    </channel></rss>"""
+
+    reddit_json = {
+        "data": {
+            "children": [
+                {
+                    "data": {
+                        "id": "abc123",
+                        "title": "New Open Source 7B Model Released",
+                        "permalink": "/r/LocalLLaMA/comments/abc123/new_model/",
+                        "selftext": "Benchmarks look strong.",
+                        "ups": 420,
+                        "stickied": False,
+                    }
+                },
+                {
+                    "data": {
+                        "id": "sticky1",
+                        "title": "Weekly Megathread",
+                        "permalink": "/r/LocalLLaMA/comments/sticky1/",
+                        "stickied": True,
+                    }
+                },
+            ]
+        }
+    }
+
+    reddit_atom = """<?xml version="1.0" encoding="UTF-8"?>
+    <feed xmlns="http://www.w3.org/2005/Atom">
+      <entry>
+        <id>t3_fallback1</id>
+        <title>Claude Pro Tips for Coding</title>
+        <link href="https://www.reddit.com/r/ClaudeAI/comments/fallback1/"/>
+        <content>Fallback RSS works cleanly.</content>
+      </entry>
+    </feed>"""
+
+    hn_json = {
+        "hits": [
+            {
+                "objectID": "999001",
+                "title": "Open-weight Reasoning Model Benchmark",
+                "url": "https://hn.example.com/reasoning",
+                "points": 310,
+                "created_at": "2026-12-03T06:00:00Z",
+            },
+            # Duplikat URL dengan Google News untuk uji deduplikasi
+            {
+                "objectID": "999002",
+                "title": "Duplicate Gemini Free Tier",
+                "url": "https://news.example.com/gemini-free",
+                "points": 50,
+            },
+        ]
+    }
+
+    def mock_handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if "news.google.com" in url and "threads.net" in url:
+            return httpx.Response(503, text="Service Unavailable")
+        if "news.google.com" in url:
+            return httpx.Response(200, text=gnews_xml)
+        if "reddit.com/r/LocalLLaMA/hot.json" in url:
+            return httpx.Response(200, text=json.dumps(reddit_json))
+        if "reddit.com/r/ClaudeAI/hot.json" in url:
+            return httpx.Response(403, text="Blocked")
+        if "reddit.com/r/ClaudeAI/.rss" in url:
+            return httpx.Response(200, text=reddit_atom)
+        if "hn.algolia.com" in url:
+            return httpx.Response(200, text=json.dumps(hn_json))
+        return httpx.Response(404, text="Not Found")
+
+    async def _run():
+        transport = httpx.MockTransport(mock_handler)
+        async with httpx.AsyncClient(transport=transport) as client:
+            return await collect_all_sources(
+                topics=["AI gratis", "Gemini"],
+                client=client,
+                subreddits=("LocalLLaMA", "ClaudeAI"),
+            )
+
+    items, errors = asyncio.run(_run())
+    # Threads RSS gagal (503) harus terisolasi di errors tanpa menggagalkan sumber lain
+    assert any("Threads RSS" in e for e in errors), f"Error Threads RSS tidak tercatat: {errors}"
+    sources = {i["source"] for i in items}
+    assert "Google News ID" in sources
+    assert "Reddit r/LocalLLaMA" in sources
+    assert "Reddit r/ClaudeAI" in sources  # sukses lewat fallback Atom RSS!
+    assert "Hacker News" in sources
+    # Stickied post & URL duplikat harus tersaring
+    titles = [i["title"] for i in items]
+    assert "Weekly Megathread" not in titles
+    assert len(items) == 4, f"Harusnya 4 item unik setelah deduplikasi, dapat {len(items)}: {titles}"
+
+    print("[OK] Multi-source scraper (Google News, Reddit JSON/RSS fallback, HN Algolia, & isolasi error) terverifikasi.")
+
 if __name__ == "__main__":
     test_handlers()
     test_jadwal_data()
@@ -628,4 +739,5 @@ if __name__ == "__main__":
     test_daily_briefing()
     test_subscribers()
     test_digest_state_and_topics()
+    test_scraper_multi_source()
     print("[OK] Seluruh self-check pengujian berhasil!")
