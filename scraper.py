@@ -271,3 +271,99 @@ async def fetch_reddit_feeds(
         else:
             items.extend(res)
     return items, errors
+
+
+async def fetch_hackernews_stories(client: httpx.AsyncClient, limit: int = 12) -> list:
+    """Mengambil cerita AI/LLM populer 48 jam terakhir melalui Algolia HN API publik"""
+    since_ts = int(time.time()) - 48 * 3600
+    url = (
+        "https://hn.algolia.com/api/v1/search_by_date"
+        f"?query=AI+OR+LLM+OR+Gemini+OR+Claude+OR+OpenAI+OR+DeepSeek"
+        f"&tags=story&numericFilters=points>20,created_at_i>{since_ts}"
+        f"&hitsPerPage={limit}"
+    )
+    resp = await client.get(url)
+    resp.raise_for_status()
+    payload = resp.json()
+    hits = payload.get("hits", [])
+
+    items = []
+    for hit in hits[:limit]:
+        obj_id = str(hit.get("objectID") or "").strip()
+        story_url = hit.get("url") or (f"https://news.ycombinator.com/item?id={obj_id}" if obj_id else "")
+        item = normalize_item(
+            source="Hacker News",
+            title=hit.get("title") or hit.get("story_title") or "",
+            url=story_url,
+            snippet=hit.get("story_text") or "",
+            published=str(hit.get("created_at") or ""),
+            score=int(hit.get("points") or 0),
+            item_id=f"hn:{obj_id}" if obj_id else None,
+        )
+        if item:
+            items.append(item)
+    return items
+
+
+async def collect_all_sources(
+    topics: list | None = None,
+    client: httpx.AsyncClient | None = None,
+    subreddits: tuple = DEFAULT_REDDIT_SUBS,
+) -> tuple:
+    """
+    Menarik data dari seluruh sumber secara paralel dengan isolasi error per sumber.
+    Jika satu sumber gagal/timeout, sumber lainnya tetap berjalan normal.
+    """
+    active_topics = list(topics) if topics else ["AI gratis", "model AI baru", "promo AI", "Claude", "Gemini"]
+    owns_client = client is None
+    http_client = client if client is not None else build_http_client()
+
+    try:
+        gnews_res, threads_res, apify_res, reddit_res, hn_res = await asyncio.gather(
+            fetch_google_news_id(http_client, active_topics),
+            fetch_threads_rss(http_client, active_topics),
+            fetch_apify_threads(http_client, active_topics),
+            fetch_reddit_feeds(http_client, subreddits=subreddits),
+            fetch_hackernews_stories(http_client),
+            return_exceptions=True,
+        )
+    finally:
+        if owns_client:
+            await http_client.aclose()
+
+    raw_items = []
+    errors = []
+
+    for label, result in (
+        ("Google News ID", gnews_res),
+        ("Threads RSS", threads_res),
+        ("Threads Apify", apify_res),
+        ("Hacker News", hn_res),
+    ):
+        if isinstance(result, Exception):
+            errors.append(f"{label}: {result}")
+        else:
+            raw_items.extend(result)
+
+    if isinstance(reddit_res, Exception):
+        errors.append(f"Reddit: {reddit_res}")
+    else:
+        r_items, r_errors = reddit_res
+        raw_items.extend(r_items)
+        errors.extend(r_errors)
+
+    # Deduplikasi intra-run berdasarkan ID dan URL kanonis
+    deduped = []
+    seen_keys = set()
+    for item in raw_items:
+        key_id = item.get("id", "")
+        key_url = item.get("url", "")
+        if (key_id and key_id in seen_keys) or (key_url and key_url in seen_keys):
+            continue
+        if key_id:
+            seen_keys.add(key_id)
+        if key_url:
+            seen_keys.add(key_url)
+        deduped.append(item)
+
+    return deduped, errors
