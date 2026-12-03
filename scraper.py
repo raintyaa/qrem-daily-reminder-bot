@@ -213,3 +213,61 @@ async def fetch_apify_threads(client: httpx.AsyncClient, topics: list, limit: in
         if item:
             items.append(item)
     return items
+
+
+async def fetch_reddit_subreddit(client: httpx.AsyncClient, subreddit: str, limit: int = 8) -> list:
+    """Mengambil postingan populer dari 1 subreddit (JSON publik, fallback ke Atom RSS jika diblokir)"""
+    source_name = f"Reddit r/{subreddit}"
+    json_url = f"https://www.reddit.com/r/{subreddit}/hot.json?limit={limit}"
+    try:
+        resp = await client.get(json_url, headers={"Accept": "application/json"})
+        if resp.status_code == 200:
+            payload = resp.json()
+            children = payload.get("data", {}).get("children", [])
+            items = []
+            for child in children:
+                post = child.get("data", {})
+                if post.get("stickied"):
+                    continue
+                permalink = post.get("permalink", "")
+                post_url = f"https://www.reddit.com{permalink}" if permalink else (post.get("url") or "")
+                post_id = post.get("id")
+                item = normalize_item(
+                    source=source_name,
+                    title=post.get("title", ""),
+                    url=post_url,
+                    snippet=post.get("selftext", ""),
+                    published=str(post.get("created_utc", "")),
+                    score=int(post.get("ups") or post.get("score") or 0),
+                    item_id=f"reddit:{post_id}" if post_id else None,
+                )
+                if item:
+                    items.append(item)
+            return items
+    except Exception:
+        pass
+
+    # Fallback ke Atom RSS publik Reddit
+    rss_url = f"https://www.reddit.com/r/{subreddit}/.rss"
+    resp_rss = await client.get(rss_url)
+    resp_rss.raise_for_status()
+    return parse_rss_xml(resp_rss.text, source_name=source_name, limit=limit)
+
+
+async def fetch_reddit_feeds(
+    client: httpx.AsyncClient,
+    subreddits: tuple = DEFAULT_REDDIT_SUBS,
+    limit_per_sub: int = 6,
+) -> tuple:
+    """Mengambil feed dari seluruh subreddit AI dengan isolasi error per subreddit"""
+    tasks = [fetch_reddit_subreddit(client, sub, limit=limit_per_sub) for sub in subreddits]
+    results = await asyncio.gather(*tasks, return_exceptions=True)
+
+    items = []
+    errors = []
+    for sub, res in zip(subreddits, results):
+        if isinstance(res, Exception):
+            errors.append(f"Reddit r/{sub}: {res}")
+        else:
+            items.extend(res)
+    return items, errors
