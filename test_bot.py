@@ -725,6 +725,114 @@ def test_scraper_multi_source():
 
     print("[OK] Multi-source scraper (Google News, Reddit JSON/RSS fallback, HN Algolia, & isolasi error) terverifikasi.")
 
+def test_analyzer_gemini_and_format():
+    """Memverifikasi perangkum Gemini REST API (mocked), format HTML 3 kategori, escape aman, & mode fallback"""
+    import asyncio
+    import json
+    import httpx
+    from analyzer import summarize_digest, format_digest_message, TELEGRAM_MAX_LEN
+
+    sample_items = [
+        {
+            "id": "hn:10",
+            "source": "Hacker News",
+            "title": "Llama <Next> & Tools Baru",
+            "url": "https://example.com/llama-next",
+            "snippet": "Open-weight model baru.",
+            "score": 250,
+        },
+        {
+            "id": "gnews:20",
+            "source": "Google News ID",
+            "title": "Promo Free API Tier Gemini",
+            "url": "https://example.com/gemini-free",
+            "snippet": "Gratis untuk developer.",
+            "score": 100,
+        },
+        {
+            "id": "reddit:30",
+            "source": "Reddit r/ClaudeAI",
+            "title": "Tren Agentic Coding 2026",
+            "url": "https://example.com/agentic",
+            "snippet": "Diskusi tren coding AI.",
+            "score": 180,
+        },
+    ]
+
+    gemini_json_text = json.dumps({
+        "rilis": [
+            {
+                "judul": "Llama <Next> & Tools Baru",
+                "ringkasan": "Model open-weight baru dirilis dengan performa tinggi.",
+                "sumber": "Hacker News",
+                "url": "https://example.com/llama-next",
+            }
+        ],
+        "deals": [
+            {
+                "judul": "Promo Free API Tier Gemini",
+                "ringkasan": "Kuota gratis baru tersedia di Google AI Studio.",
+                "sumber": "Google News ID",
+                "url": "https://example.com/gemini-free",
+            }
+        ],
+        "tren": [
+            {
+                "judul": "Tren Agentic Coding 2026",
+                "ringkasan": "Workflow coding berbasis agent makin banyak dipakai developer.",
+                "sumber": "Reddit r/ClaudeAI",
+                "url": "https://example.com/agentic",
+            }
+        ],
+    })
+
+    def mock_gemini_ok(request: httpx.Request) -> httpx.Response:
+        assert request.headers.get("x-goog-api-key") == "dummy-gemini-key"
+        assert "generateContent" in str(request.url)
+        return httpx.Response(
+            200,
+            text=json.dumps({
+                "candidates": [{"content": {"parts": [{"text": gemini_json_text}]}}]
+            }),
+        )
+
+    async def _run_ok():
+        transport = httpx.MockTransport(mock_gemini_ok)
+        async with httpx.AsyncClient(transport=transport) as client:
+            return await summarize_digest(
+                sample_items,
+                api_key="dummy-gemini-key",
+                model="gemini-2.5-flash",
+                client=client,
+                date_label="06-12-2026",
+            )
+
+    pesan_ok, used_gemini = asyncio.run(_run_ok())
+    assert used_gemini is True
+    assert "Rilis Model &amp; Tools Baru" in pesan_ok
+    assert "Info Plan / AI Gratis &amp; Murah" in pesan_ok
+    assert "Sorotan Tren AI" in pesan_ok
+    assert "Llama &lt;Next&gt; &amp; Tools Baru" in pesan_ok  # HTML escape aman!
+    assert 'href="https://example.com/gemini-free"' in pesan_ok
+    assert len(pesan_ok) <= TELEGRAM_MAX_LEN
+
+    # Uji fallback saat API key kosong
+    pesan_fb, used_fb = asyncio.run(
+        summarize_digest(sample_items, api_key="", date_label="06-12-2026")
+    )
+    assert used_fb is False
+    assert "Mode ringkasan cepat tanpa Gemini" in pesan_fb
+    assert "https://example.com/gemini-free" in pesan_fb
+
+    # Uji URL berbahaya (javascript:) tidak dijadikan anchor href
+    unsafe_msg = format_digest_message(
+        {"rilis": [{"judul": "Test", "ringkasan": "XSS", "sumber": "X", "url": "javascript:alert(1)"}], "deals": [], "tren": []},
+        date_label="06-12-2026",
+    )
+    assert "javascript:alert" not in unsafe_msg
+
+    print("[OK] Perangkum Gemini REST API, format HTML 3 kategori, escape aman, & fallback terverifikasi.")
+
 if __name__ == "__main__":
     test_handlers()
     test_jadwal_data()
@@ -740,4 +848,5 @@ if __name__ == "__main__":
     test_subscribers()
     test_digest_state_and_topics()
     test_scraper_multi_source()
+    test_analyzer_gemini_and_format()
     print("[OK] Seluruh self-check pengujian berhasil!")
