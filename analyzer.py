@@ -151,3 +151,130 @@ async def call_gemini_api(
     if not raw_text:
         raise RuntimeError("Respons teks dari Gemini kosong.")
     return parse_gemini_json(raw_text)
+
+
+def _is_safe_http_url(url: str) -> bool:
+    """Memastikan tautan hanya memakai skema http/https yang valid"""
+    try:
+        parsed = urlparse(url)
+        return parsed.scheme in ("http", "https") and bool(parsed.netloc)
+    except Exception:
+        return False
+
+
+def format_digest_message(
+    summary: dict,
+    date_label: str | None = None,
+    note: str | None = None,
+) -> str:
+    """Merangkai hasil 3 kategori menjadi pesan HTML Telegram yang rapi dan aman"""
+    tanggal = date_label or get_now_wib().strftime("%d-%m-%Y")
+    sections = [
+        ("rilis", "🚀 <b>Rilis Model &amp; Tools Baru</b>"),
+        ("deals", "💸 <b>Info Plan / AI Gratis &amp; Murah</b>"),
+        ("tren", "🔥 <b>Sorotan Tren AI</b>"),
+    ]
+
+    blocks = [f"🤖 <b>AI NEWS &amp; DEALS DIGEST — {html.escape(tanggal)}</b>"]
+    total_items = 0
+
+    for key, heading in sections:
+        entries = summary.get(key) or []
+        if not entries:
+            continue
+        lines = [heading]
+        for entry in entries:
+            judul = html.escape(entry.get("judul", "").strip())
+            if not judul:
+                continue
+            ringkasan = html.escape(entry.get("ringkasan", "").strip())
+            sumber = html.escape(entry.get("sumber", "").strip())
+            url = entry.get("url", "").strip()
+
+            if _is_safe_http_url(url):
+                title_part = f'<a href="{html.escape(url, quote=True)}">{judul}</a>'
+            else:
+                title_part = f"<b>{judul}</b>"
+
+            src_part = f" <i>({sumber})</i>" if sumber else ""
+            if ringkasan:
+                lines.append(f"• {title_part}{src_part}\n  {ringkasan}")
+            else:
+                lines.append(f"• {title_part}{src_part}")
+            total_items += 1
+
+        if len(lines) > 1:
+            blocks.append("\n".join(lines))
+
+    if total_items == 0:
+        return (
+            f"🤖 <b>AI NEWS &amp; DEALS DIGEST — {html.escape(tanggal)}</b>\n\n"
+            "Belum ada sorotan AI baru yang menonjol hari ini. "
+            "Coba lagi nanti atau gunakan <code>/aidigest fresh</code>."
+        )
+
+    if note:
+        blocks.append(f"<i>ℹ️ {html.escape(note)}</i>")
+
+    blocks.append("<i>Ketik /listpantau untuk melihat atau mengubah topik pantauan.</i>")
+    message = "\n\n".join(blocks)
+    if len(message) > TELEGRAM_MAX_LEN:
+        message = message[: TELEGRAM_MAX_LEN - 25].rstrip() + "\n\n<i>…(ringkasan dipotong)</i>"
+    return message
+
+
+def format_fallback_digest(items: list, reason: str, date_label: str | None = None) -> str:
+    """Fallback daftar tautan mentah (terbaik) jika Gemini API sedang gagal atau belum dikonfigurasi"""
+    top_items = _select_candidate_items(items, max_items=9)
+    deals_kw = ("gratis", "free", "promo", "murah", "credit", "kredit", "tier", "deal", "diskon")
+    rilis_kw = ("release", "rilis", "launch", "open source", "open-source", "open-weight", "model", "v2", "v3", "sdk")
+
+    summary = {"rilis": [], "deals": [], "tren": []}
+    for item in top_items:
+        title_low = f"{item.get('title', '')} {item.get('snippet', '')}".lower()
+        entry = {
+            "judul": item.get("title", ""),
+            "ringkasan": "",
+            "sumber": item.get("source", ""),
+            "url": item.get("url", ""),
+        }
+        if any(k in title_low for k in deals_kw) and len(summary["deals"]) < 3:
+            summary["deals"].append(entry)
+        elif any(k in title_low for k in rilis_kw) and len(summary["rilis"]) < 3:
+            summary["rilis"].append(entry)
+        elif len(summary["tren"]) < 3:
+            summary["tren"].append(entry)
+
+    return format_digest_message(
+        summary,
+        date_label=date_label,
+        note=f"Mode ringkasan cepat tanpa Gemini ({reason}).",
+    )
+
+
+async def summarize_digest(
+    items: list,
+    api_key: str | None = None,
+    model: str | None = None,
+    client: httpx.AsyncClient | None = None,
+    date_label: str | None = None,
+) -> tuple:
+    """
+    Merangkum daftar item mentah via Gemini API dan mengembalikan (pesan_html, used_gemini).
+    Jika Gemini gagal/key kosong, otomatis fallback ke mode tautan terkurasi agar bot tetap responsif.
+    """
+    if not items:
+        tanggal = date_label or get_now_wib().strftime("%d-%m-%Y")
+        return (
+            f"🤖 <b>AI NEWS &amp; DEALS DIGEST — {html.escape(tanggal)}</b>\n\n"
+            "Belum ada berita atau info AI baru sejak pengiriman terakhir.",
+            False,
+        )
+
+    prompt = build_gemini_prompt(items)
+    try:
+        summary = await call_gemini_api(prompt, api_key=api_key, model=model, client=client)
+        return format_digest_message(summary, date_label=date_label), True
+    except Exception as e:
+        print(f"[AI Digest] Gemini API gagal, memakai fallback: {e}")
+        return format_fallback_digest(items, reason=str(e), date_label=date_label), False
