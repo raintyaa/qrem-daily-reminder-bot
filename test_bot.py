@@ -42,11 +42,12 @@ def test_handlers():
         "tambahtugas", "edittugas", "listtugas", "selesai",
         "todo", "edittodo", "listtodo", "berestodo",
         "tambahagenda", "agenda", "hapusagenda",
+        "aidigest", "pantau", "listpantau", "hapuspantau",
     }
     for cmd in expected_commands:
         assert cmd in flat_commands, f"Handler /{cmd} tidak terdaftar!"
     
-    print("[OK] Semua 19 handler terdaftar dengan benar.")
+    print("[OK] Semua 23 handler terdaftar dengan benar.")
 
 def test_jadwal_data():
     """Memverifikasi data jadwal dan rutinitas dapat dimuat dengan baik"""
@@ -833,6 +834,96 @@ def test_analyzer_gemini_and_format():
 
     print("[OK] Perangkum Gemini REST API, format HTML 3 kategori, escape aman, & fallback terverifikasi.")
 
+def test_digest_scheduler_isolation():
+    """Memverifikasi jadwal AI Digest jam 07:00 WIB, anti kirim ganda, & isolasi error scheduler"""
+    import asyncio
+    from datetime import datetime
+    from config import DIGEST_STATE_FILE, AI_DIGEST_HOUR, AI_DIGEST_MINUTE, WIB
+    from scheduler import run_scheduled_digest_once
+    from storage import load_digest_state
+
+    backup = None
+    if os.path.exists(DIGEST_STATE_FILE):
+        with open(DIGEST_STATE_FILE, "r", encoding="utf-8") as f:
+            backup = f.read()
+        os.remove(DIGEST_STATE_FILE)
+
+    class _DummyBot:
+        def __init__(self):
+            self.sent = []
+
+        async def send_message(self, chat_id, text, parse_mode=None, disable_web_page_preview=None):
+            self.sent.append({
+                "chat_id": chat_id,
+                "text": text,
+                "parse_mode": parse_mode,
+                "disable_web_page_preview": disable_web_page_preview,
+            })
+
+    class _DummyApp:
+        def __init__(self):
+            self.bot = _DummyBot()
+
+    async def _fake_collector(topics=None):
+        return (
+            [{"id": "hn:777", "source": "Hacker News", "title": "AI Update", "url": "https://example.com/777"}],
+            [],
+        )
+
+    async def _fake_summarizer(items, date_label=None):
+        return (f"<b>Digest {date_label}</b>", True)
+
+    async def _failing_collector(topics=None):
+        raise RuntimeError("Simulated total network failure")
+
+    try:
+        app = _DummyApp()
+
+        # 1. Di luar jam jadwal (misal 06:59) -> tidak mengirim
+        wrong_time = datetime(2026, 12, 7, (AI_DIGEST_HOUR - 1) % 24, 59, tzinfo=WIB)
+        sent_wrong = asyncio.run(
+            run_scheduled_digest_once(app, now=wrong_time, collector=_fake_collector, summarizer=_fake_summarizer)
+        )
+        assert sent_wrong is False
+        assert len(app.bot.sent) == 0
+
+        # 2. Tepat jam 07:00 WIB -> mengirim sekali & mencatat state
+        target_time = datetime(2026, 12, 7, AI_DIGEST_HOUR, AI_DIGEST_MINUTE, tzinfo=WIB)
+        sent_ok = asyncio.run(
+            run_scheduled_digest_once(app, now=target_time, collector=_fake_collector, summarizer=_fake_summarizer)
+        )
+        assert sent_ok is True
+        assert len(app.bot.sent) >= 1
+        assert app.bot.sent[0]["parse_mode"] == "HTML"
+        assert app.bot.sent[0]["disable_web_page_preview"] is True
+
+        state = load_digest_state()
+        assert state["last_sent_date"] == "2026-12-07"
+        assert "hn:777" in state["seen_ids"]
+
+        # 3. Panggilan ulang di hari yang sama -> tidak mengirim dua kali
+        prev_count = len(app.bot.sent)
+        sent_again = asyncio.run(
+            run_scheduled_digest_once(app, now=target_time, collector=_fake_collector, summarizer=_fake_summarizer)
+        )
+        assert sent_again is False
+        assert len(app.bot.sent) == prev_count
+
+        # 4. Isolasi error: collector gagal total di hari berikutnya -> tidak boleh raise exception
+        next_day = datetime(2026, 12, 8, AI_DIGEST_HOUR, AI_DIGEST_MINUTE, tzinfo=WIB)
+        sent_err = asyncio.run(
+            run_scheduled_digest_once(app, now=next_day, collector=_failing_collector, summarizer=_fake_summarizer)
+        )
+        assert sent_err is False
+    finally:
+        if backup is not None:
+            with open(DIGEST_STATE_FILE, "w", encoding="utf-8") as f:
+                f.write(backup)
+        elif os.path.exists(DIGEST_STATE_FILE):
+            os.remove(DIGEST_STATE_FILE)
+
+    print("[OK] Scheduler AI Digest (07:00 WIB, anti-duplikat, & isolasi error) terverifikasi.")
+
 if __name__ == "__main__":
     test_handlers()
     test_jadwal_data()
@@ -849,4 +940,5 @@ if __name__ == "__main__":
     test_digest_state_and_topics()
     test_scraper_multi_source()
     test_analyzer_gemini_and_format()
+    test_digest_scheduler_isolation()
     print("[OK] Seluruh self-check pengujian berhasil!")
