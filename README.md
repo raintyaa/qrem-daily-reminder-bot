@@ -20,13 +20,14 @@
   * 🧹 **Auto-Cleanup Tugas Kedaluwarsa**: Tugas yang sudah melewati batas waktu deadline otomatis dihapus dari daftar tugas aktif.
 * ⏰ **Rutinitas Kustom & Fitur Coret (`/beresrutinitas`)**: Alarm pengingat kegiatan rutin harian maupun hari spesifik (misal: salat Jumat atau olahraga akhir pekan) dengan dukungan CRUD penuh via chat (`/tambahrutinitas`, `/hapusrutinitas`) dan fitur centang/coret yang **otomatis di-reset setiap pergantian hari (00:00 WIB)**.
 * 📅 **Agenda Kegiatan Khusus & Event Tracker**: Pencatatan acara bertanggal khusus (rapat ormawa, kerja kelompok, webinar) dengan pengingat otomatis pada jam 05:00 pagi di Hari H acara.
-* 📌 **To-Do Spontan (Non-Kuliah)**: Pencatatan cepat untuk urusan pribadi/spontan (`/todo`, `/listtodo`, `/berestodo`).
+* 📌 **To-Do Spontan (Non-Kuliah)**: Pencatatan cepat untuk urusan pribadi/spontan (`/todo`, `/edittodo`, `/listtodo`, `/berestodo`).
+* 🤖 **AI News & Deals Digest (Pukul 07:00 WIB)**: Pengumpul berita AI ringan multi-sumber (Google News ID, Threads RSS, Reddit `r/LocalLLaMA`/`r/ClaudeAI`/`r/ChatGPTCoding`/`r/artificial`, & Hacker News) yang dirangkum via **Gemini API** ke 3 kategori (**Rilis Model & Tools Baru**, **Info Plan / AI Gratis & Murah**, **Sorotan Tren AI**) dalam background task terisolasi penuh.
 
 ---
 
 ## 📋 Daftar Perintah Perangkat (Command Reference)
 
-Bot **Qrem** dilengkapi dengan 19 perintah handler interaktif:
+Bot **Qrem** dilengkapi dengan 23 perintah handler interaktif:
 
 | Perintah | Deskripsi |
 | :--- | :--- |
@@ -50,6 +51,10 @@ Bot **Qrem** dilengkapi dengan 19 perintah handler interaktif:
 | `/tambahagenda [Acara] \| [Tanggal/Hari] \| [Info]` | Menambah agenda kegiatan khusus baru (mendukung teks bulan, angka, & hari fleksibel) |
 | `/agenda` | Menampilkan daftar seluruh agenda mendatang |
 | `/hapusagenda [ID 1] [ID 2] ...` | Menghapus satu atau beberapa agenda yang telah terlaksana |
+| `/aidigest [fresh (opsional)]` | Mengambil & merangkum berita/promo AI terbaru via Gemini API secara instan |
+| `/pantau [Topik]` | Menambahkan topik pantauan baru untuk AI News & Deals Digest |
+| `/listpantau` | Menampilkan daftar topik pantauan aktif, sumber data, dan jadwal digest |
+| `/hapuspantau [Nomor/Nama]` | Menghapus topik pantauan dari daftar AI Digest |
 | `/cekpengingat` | Menampilkan pesan briefing harian secara instan kapan saja |
 
 ---
@@ -58,27 +63,30 @@ Bot **Qrem** dilengkapi dengan 19 perintah handler interaktif:
 
 ```text
 Daily Reminder Bot/
-├── .env.example          # Template konfigurasi token bot
+├── .env.example          # Template konfigurasi token bot & GEMINI_API_KEY
 ├── .gitignore            # Daftar file yang diabaikan oleh Git
 ├── Procfile              # Konfigurasi worker deployment cloud (Railway)
 ├── README.md             # Dokumentasi lengkap proyek
 ├── bot.py                # Entry point utama; mendaftarkan semua handler & menjalankan scheduler
-├── config.py             # Zona waktu WIB, konstanta hari, & path file JSON
-├── storage.py            # Logika baca/tulis JSON (jadwal, tugas, todo, agenda, subscriber)
+├── config.py             # Zona waktu WIB, konstanta hari, env Gemini, & path file JSON
+├── storage.py            # Logika baca/tulis JSON (jadwal, tugas, todo, agenda, subscriber, digest state)
+├── scraper.py            # Multi-source collector ringan (Google News ID, Threads, Reddit, HN Algolia)
+├── analyzer.py           # Perangkum berita AI berbasis Gemini REST API & formatter HTML Telegram
 ├── utils.py              # Fungsi pembantu (validasi jam, format tanggal, daily briefing)
-├── scheduler.py          # Background loop (alarm rutinitas, kuliah 1 jam lagi, reminder tugas, briefing pagi)
+├── scheduler.py          # Background loop (pengingat kuliah/tugas + ai_digest_loop terpisah jam 07:00 WIB)
 ├── server.py             # Server mini HTTP health-check untuk monitoring cloud
 ├── handlers/             # Kumpulan handler perintah Telegram terkelompok rapi
-│   ├── __init__.py       # Inisialisasi & ekspor seluruh 19 command handler
+│   ├── __init__.py       # Inisialisasi & ekspor seluruh 23 command handler
 │   ├── general.py        # /start, /help, /cekpengingat
 │   ├── jadwal.py         # /jadwal, /rutinitas, /tambahrutinitas, /hapusrutinitas, /beresrutinitas
 │   ├── tugas.py          # /tambahtugas, /edittugas, /listtugas, /selesai
 │   ├── todo.py           # /todo, /edittodo, /listtodo, /berestodo
-│   └── agenda.py         # /tambahagenda, /agenda, /hapusagenda
+│   ├── agenda.py         # /tambahagenda, /agenda, /hapusagenda
+│   └── digest.py         # /aidigest, /pantau, /listpantau, /hapuspantau
 ├── jadwal.json           # Data jadwal kuliah & rutinitas harian
 ├── keep_alive.sh         # Script auto-restart utilitas
 ├── requirements.txt      # Daftar pustaka dependency Python
-├── test_bot.py           # Suite pengujian otomatis (12 test suite)
+├── test_bot.py           # Suite pengujian otomatis (16 test suite)
 └── Documentation/        # Dokumentasi tangkapan layar pengujian & notifikasi
 ```
 
@@ -89,6 +97,7 @@ Daily Reminder Bot/
 ### 1. Prasyarat
 * Python 3.10 atau versi yang lebih baru.
 * Token Bot Telegram dari `@BotFather`.
+* API Key Gemini dari Google AI Studio (`GEMINI_API_KEY`) untuk fitur AI News & Deals Digest.
 
 ### 2. Instalasi
 ```bash
