@@ -55,12 +55,12 @@ from utils import (
 )
 
 # 4. Modul Scheduler Pengingat Otomatis
-from scheduler import auto_reminder_loop
+from scheduler import auto_reminder_loop, ai_digest_loop
 
 # 5. Modul Server Health Check
 from server import start_health_check_in_background
 
-# 6. Modul Kumpulan Handler Perintah Telegram (19 Handlers)
+# 6. Modul Kumpulan Handler Perintah Telegram (23 Handlers)
 from handlers import (
     start_command,
     help_command,
@@ -81,16 +81,21 @@ from handlers import (
     tambahagenda_command,
     agenda_command,
     hapusagenda_command,
+    aidigest_command,
+    pantau_command,
+    listpantau_command,
+    hapuspantau_command,
 )
 
 
 async def post_init(application) -> None:
-    """Otomatis dijalankan saat bot aktif untuk menyalakan background scheduler task"""
+    """Otomatis dijalankan saat bot aktif untuk menyalakan background scheduler task secara terpisah"""
     asyncio.create_task(auto_reminder_loop(application))
+    asyncio.create_task(ai_digest_loop(application))
 
 
 def build_app(token: str):
-    """Membangun aplikasi bot Telegram dengan seluruh 19 handler terdaftar & scheduler aktif"""
+    """Membangun aplikasi bot Telegram dengan seluruh 23 handler terdaftar & scheduler aktif"""
     app = ApplicationBuilder().token(token).post_init(post_init).build()
 
     # Perintah Dasar
@@ -121,6 +126,12 @@ def build_app(token: str):
     app.add_handler(CommandHandler("tambahagenda", tambahagenda_command))
     app.add_handler(CommandHandler("agenda", agenda_command))
     app.add_handler(CommandHandler("hapusagenda", hapusagenda_command))
+
+    # AI News & Deals Digest
+    app.add_handler(CommandHandler("aidigest", aidigest_command))
+    app.add_handler(CommandHandler("pantau", pantau_command))
+    app.add_handler(CommandHandler("listpantau", listpantau_command))
+    app.add_handler(CommandHandler("hapuspantau", hapuspantau_command))
 
     return app
 

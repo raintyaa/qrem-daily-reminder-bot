@@ -1,12 +1,18 @@
 import asyncio
 from datetime import datetime, timedelta
-from config import HARI_INDONESIA, get_now_wib
+from config import HARI_INDONESIA, AI_DIGEST_HOUR, AI_DIGEST_MINUTE, get_now_wib
 from storage import (
     load_jadwal_data,
     load_tugas_data,
     load_agenda_data,
     load_subscribers,
+    load_digest_state,
+    save_digest_state,
+    filter_unseen_items,
+    mark_digest_items_seen,
 )
+from scraper import collect_all_sources
+from analyzer import summarize_digest
 from utils import (
     normalize_rutinitas_item,
     should_remind_task,
@@ -244,3 +250,86 @@ async def auto_reminder_loop(app) -> None:
             print(f"[Scheduler Error] {err}")
 
         await asyncio.sleep(25)
+
+
+async def run_scheduled_digest_once(
+    app,
+    now: datetime | None = None,
+    collector=None,
+    summarizer=None,
+) -> bool:
+    """
+    Menjalankan 1 siklus pengecekan jadwal AI Digest harian (default 07:00 WIB).
+    Mengembalikan True jika pengiriman digest dijalankan pada panggilan ini.
+    """
+    try:
+        current_now = now if now is not None else get_now_wib()
+        if current_now.hour != AI_DIGEST_HOUR or current_now.minute != AI_DIGEST_MINUTE:
+            return False
+
+        today_str = current_now.strftime("%Y-%m-%d")
+        state = load_digest_state()
+        if state.get("last_sent_date") == today_str:
+            return False
+
+        subscribers = load_subscribers()
+        if not subscribers:
+            return False
+
+        topics = state.get("topics") or []
+        collect_fn = collector if collector is not None else collect_all_sources
+        summarize_fn = summarizer if summarizer is not None else summarize_digest
+
+        items, errors = await collect_fn(topics=topics)
+        if errors:
+            print(f"[AI Digest Scheduler] Sebagian sumber gagal ({len(errors)}): {errors}")
+
+        unseen_items = filter_unseen_items(items, state)
+        if not unseen_items:
+            state["last_sent_date"] = today_str
+            save_digest_state(state)
+            print(f"[AI Digest Scheduler] Tidak ada item AI baru pada {today_str}, skip pengiriman.")
+            return False
+
+        date_label = current_now.strftime("%d-%m-%Y")
+        pesan_html, _ = await summarize_fn(unseen_items, date_label=date_label)
+
+        sent_any = False
+        for chat_id in subscribers:
+            try:
+                await app.bot.send_message(
+                    chat_id=chat_id,
+                    text=pesan_html,
+                    parse_mode="HTML",
+                    disable_web_page_preview=True,
+                )
+                sent_any = True
+                print(f"[AI Digest Scheduler] ✅ AI Digest {date_label} terkirim ke {chat_id}")
+            except Exception as e:
+                print(f"[AI Digest Scheduler] ❌ Gagal kirim AI Digest ke {chat_id}: {e}")
+
+        seen_keys = []
+        for item in unseen_items:
+            if item.get("id"):
+                seen_keys.append(item["id"])
+            if item.get("url"):
+                seen_keys.append(item["url"])
+        mark_digest_items_seen(seen_keys, state, last_sent_date=today_str)
+        return sent_any
+    except Exception as err:
+        print(f"[AI Digest Scheduler Error] {err}")
+        return False
+
+
+async def ai_digest_loop(app) -> None:
+    """
+    Loop latar belakang TERPISAH untuk pengiriman harian AI News & Deals Digest (07:00 WIB).
+    Dijalankan dalam asyncio.create_task tersendiri dengan isolasi error penuh agar tidak
+    pernah mengganggu pengingat kuliah, tugas, rutinitas, atau agenda Qrem.
+    """
+    while True:
+        try:
+            await run_scheduled_digest_once(app)
+        except Exception as err:
+            print(f"[AI Digest Loop Error] {err}")
+        await asyncio.sleep(30)

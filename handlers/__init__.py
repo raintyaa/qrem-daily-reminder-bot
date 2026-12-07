@@ -27,6 +27,12 @@ from handlers.agenda import (
     agenda_command,
     hapusagenda_command,
 )
+from handlers.digest import (
+    aidigest_command,
+    pantau_command,
+    listpantau_command,
+    hapuspantau_command,
+)
 
 __all__ = [
     "start_command",
@@ -48,4 +54,8 @@ __all__ = [
     "tambahagenda_command",
     "agenda_command",
     "hapusagenda_command",
+    "aidigest_command",
+    "pantau_command",
+    "listpantau_command",
+    "hapuspantau_command",
 ]

@@ -42,11 +42,12 @@ def test_handlers():
         "tambahtugas", "edittugas", "listtugas", "selesai",
         "todo", "edittodo", "listtodo", "berestodo",
         "tambahagenda", "agenda", "hapusagenda",
+        "aidigest", "pantau", "listpantau", "hapuspantau",
     }
     for cmd in expected_commands:
         assert cmd in flat_commands, f"Handler /{cmd} tidak terdaftar!"
     
-    print("[OK] Semua 19 handler terdaftar dengan benar.")
+    print("[OK] Semua 23 handler terdaftar dengan benar.")
 
 def test_jadwal_data():
     """Memverifikasi data jadwal dan rutinitas dapat dimuat dengan baik"""
@@ -544,6 +545,385 @@ def test_rutinitas_smart_features():
 
     print("[OK] 4 Fitur pintar rutinitas (reindex kronologis, auto-merge, conflict detection, auto-reindex hapus) terverifikasi.")
 
+def test_digest_state_and_topics():
+    """Memverifikasi penyimpanan state digest_state.json, deduplikasi ID, dan CRUD topik pantauan"""
+    from config import DIGEST_STATE_FILE
+    from storage import (
+        DEFAULT_DIGEST_TOPICS,
+        MAX_DIGEST_SEEN_IDS,
+        load_digest_state,
+        save_digest_state,
+        filter_unseen_items,
+        mark_digest_items_seen,
+        get_digest_topics,
+        add_digest_topic,
+        remove_digest_topic,
+    )
+
+    # Backup state lama jika ada
+    backup = None
+    if os.path.exists(DIGEST_STATE_FILE):
+        with open(DIGEST_STATE_FILE, "r", encoding="utf-8") as f:
+            backup = f.read()
+        os.remove(DIGEST_STATE_FILE)
+
+    try:
+        # 1. Default state saat file belum ada
+        state = load_digest_state()
+        assert state["seen_ids"] == []
+        assert state["topics"] == DEFAULT_DIGEST_TOPICS
+        assert state["last_sent_date"] is None
+
+        # 2. Deduplikasi item
+        sample_items = [
+            {"id": "hn:1", "url": "https://example.com/1", "title": "Model Baru"},
+            {"id": "hn:2", "url": "https://example.com/2", "title": "Promo AI Gratis"},
+        ]
+        assert len(filter_unseen_items(sample_items, state)) == 2
+        updated = mark_digest_items_seen(["hn:1"], state, last_sent_date="2026-12-02")
+        assert updated["last_sent_date"] == "2026-12-02"
+        remaining = filter_unseen_items(sample_items)
+        assert len(remaining) == 1 and remaining[0]["id"] == "hn:2"
+
+        # 3. Batas MAX_DIGEST_SEEN_IDS terjaga
+        many_ids = [f"id:{i}" for i in range(MAX_DIGEST_SEEN_IDS + 25)]
+        mark_digest_items_seen(many_ids)
+        reloaded = load_digest_state()
+        assert len(reloaded["seen_ids"]) == MAX_DIGEST_SEEN_IDS
+        assert reloaded["seen_ids"][-1] == f"id:{MAX_DIGEST_SEEN_IDS + 24}"
+
+        # 4. CRUD topik pantauan
+        ok, msg = add_digest_topic("DeepSeek")
+        assert ok and msg == "DeepSeek"
+        assert "DeepSeek" in get_digest_topics()
+
+        ok_dup, _ = add_digest_topic("deepseek")
+        assert not ok_dup, "Topik duplikat (case-insensitive) seharusnya ditolak!"
+
+        ok_del, removed = remove_digest_topic("DeepSeek")
+        assert ok_del and removed == "DeepSeek"
+        assert "DeepSeek" not in get_digest_topics()
+
+        ok_idx, removed_first = remove_digest_topic("1")
+        assert ok_idx and removed_first == DEFAULT_DIGEST_TOPICS[0]
+    finally:
+        if backup is not None:
+            with open(DIGEST_STATE_FILE, "w", encoding="utf-8") as f:
+                f.write(backup)
+        elif os.path.exists(DIGEST_STATE_FILE):
+            os.remove(DIGEST_STATE_FILE)
+
+    print("[OK] Logika state AI Digest, deduplikasi ID, & CRUD topik terverifikasi.")
+
+def test_scraper_multi_source():
+    """Memverifikasi multi-source scraper (Google News RSS, Threads, Reddit JSON/RSS fallback, HN Algolia) & isolasi error"""
+    import asyncio
+    import json
+    import httpx
+    from scraper import collect_all_sources
+
+    gnews_xml = """<?xml version="1.0" encoding="UTF-8"?>
+    <rss version="2.0"><channel>
+      <item>
+        <title>Gemini Free Tier Naik Kuota</title>
+        <link>https://news.example.com/gemini-free/</link>
+        <description>&lt;b&gt;Promo AI gratis&lt;/b&gt; untuk developer Indonesia.</description>
+        <pubDate>Thu, 03 Dec 2026 07:00:00 GMT</pubDate>
+      </item>
+    </channel></rss>"""
+
+    reddit_json = {
+        "data": {
+            "children": [
+                {
+                    "data": {
+                        "id": "abc123",
+                        "title": "New Open Source 7B Model Released",
+                        "permalink": "/r/LocalLLaMA/comments/abc123/new_model/",
+                        "selftext": "Benchmarks look strong.",
+                        "ups": 420,
+                        "stickied": False,
+                    }
+                },
+                {
+                    "data": {
+                        "id": "sticky1",
+                        "title": "Weekly Megathread",
+                        "permalink": "/r/LocalLLaMA/comments/sticky1/",
+                        "stickied": True,
+                    }
+                },
+            ]
+        }
+    }
+
+    reddit_atom = """<?xml version="1.0" encoding="UTF-8"?>
+    <feed xmlns="http://www.w3.org/2005/Atom">
+      <entry>
+        <id>t3_fallback1</id>
+        <title>Claude Pro Tips for Coding</title>
+        <link href="https://www.reddit.com/r/ClaudeAI/comments/fallback1/"/>
+        <content>Fallback RSS works cleanly.</content>
+      </entry>
+    </feed>"""
+
+    hn_json = {
+        "hits": [
+            {
+                "objectID": "999001",
+                "title": "Open-weight Reasoning Model Benchmark",
+                "url": "https://hn.example.com/reasoning",
+                "points": 310,
+                "created_at": "2026-12-03T06:00:00Z",
+            },
+            # Duplikat URL dengan Google News untuk uji deduplikasi
+            {
+                "objectID": "999002",
+                "title": "Duplicate Gemini Free Tier",
+                "url": "https://news.example.com/gemini-free",
+                "points": 50,
+            },
+        ]
+    }
+
+    def mock_handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if "news.google.com" in url and "threads.net" in url:
+            return httpx.Response(503, text="Service Unavailable")
+        if "news.google.com" in url:
+            return httpx.Response(200, text=gnews_xml)
+        if "reddit.com/r/LocalLLaMA/hot.json" in url:
+            return httpx.Response(200, text=json.dumps(reddit_json))
+        if "reddit.com/r/ClaudeAI/hot.json" in url:
+            return httpx.Response(403, text="Blocked")
+        if "reddit.com/r/ClaudeAI/.rss" in url:
+            return httpx.Response(200, text=reddit_atom)
+        if "hn.algolia.com" in url:
+            return httpx.Response(200, text=json.dumps(hn_json))
+        return httpx.Response(404, text="Not Found")
+
+    async def _run():
+        transport = httpx.MockTransport(mock_handler)
+        async with httpx.AsyncClient(transport=transport) as client:
+            return await collect_all_sources(
+                topics=["AI gratis", "Gemini"],
+                client=client,
+                subreddits=("LocalLLaMA", "ClaudeAI"),
+            )
+
+    items, errors = asyncio.run(_run())
+    # Threads RSS gagal (503) harus terisolasi di errors tanpa menggagalkan sumber lain
+    assert any("Threads RSS" in e for e in errors), f"Error Threads RSS tidak tercatat: {errors}"
+    sources = {i["source"] for i in items}
+    assert "Google News ID" in sources
+    assert "Reddit r/LocalLLaMA" in sources
+    assert "Reddit r/ClaudeAI" in sources  # sukses lewat fallback Atom RSS!
+    assert "Hacker News" in sources
+    # Stickied post & URL duplikat harus tersaring
+    titles = [i["title"] for i in items]
+    assert "Weekly Megathread" not in titles
+    assert len(items) == 4, f"Harusnya 4 item unik setelah deduplikasi, dapat {len(items)}: {titles}"
+
+    print("[OK] Multi-source scraper (Google News, Reddit JSON/RSS fallback, HN Algolia, & isolasi error) terverifikasi.")
+
+def test_analyzer_gemini_and_format():
+    """Memverifikasi perangkum Gemini REST API (mocked), format HTML 3 kategori, escape aman, & mode fallback"""
+    import asyncio
+    import json
+    import httpx
+    from analyzer import summarize_digest, format_digest_message, TELEGRAM_MAX_LEN
+
+    sample_items = [
+        {
+            "id": "hn:10",
+            "source": "Hacker News",
+            "title": "Llama <Next> & Tools Baru",
+            "url": "https://example.com/llama-next",
+            "snippet": "Open-weight model baru.",
+            "score": 250,
+        },
+        {
+            "id": "gnews:20",
+            "source": "Google News ID",
+            "title": "Promo Free API Tier Gemini",
+            "url": "https://example.com/gemini-free",
+            "snippet": "Gratis untuk developer.",
+            "score": 100,
+        },
+        {
+            "id": "reddit:30",
+            "source": "Reddit r/ClaudeAI",
+            "title": "Tren Agentic Coding 2026",
+            "url": "https://example.com/agentic",
+            "snippet": "Diskusi tren coding AI.",
+            "score": 180,
+        },
+    ]
+
+    gemini_json_text = json.dumps({
+        "rilis": [
+            {
+                "judul": "Llama <Next> & Tools Baru",
+                "ringkasan": "Model open-weight baru dirilis dengan performa tinggi.",
+                "sumber": "Hacker News",
+                "url": "https://example.com/llama-next",
+            }
+        ],
+        "deals": [
+            {
+                "judul": "Promo Free API Tier Gemini",
+                "ringkasan": "Kuota gratis baru tersedia di Google AI Studio.",
+                "sumber": "Google News ID",
+                "url": "https://example.com/gemini-free",
+            }
+        ],
+        "tren": [
+            {
+                "judul": "Tren Agentic Coding 2026",
+                "ringkasan": "Workflow coding berbasis agent makin banyak dipakai developer.",
+                "sumber": "Reddit r/ClaudeAI",
+                "url": "https://example.com/agentic",
+            }
+        ],
+    })
+
+    def mock_gemini_ok(request: httpx.Request) -> httpx.Response:
+        assert request.headers.get("x-goog-api-key") == "dummy-gemini-key"
+        assert "generateContent" in str(request.url)
+        return httpx.Response(
+            200,
+            text=json.dumps({
+                "candidates": [{"content": {"parts": [{"text": gemini_json_text}]}}]
+            }),
+        )
+
+    async def _run_ok():
+        transport = httpx.MockTransport(mock_gemini_ok)
+        async with httpx.AsyncClient(transport=transport) as client:
+            return await summarize_digest(
+                sample_items,
+                api_key="dummy-gemini-key",
+                model="gemini-2.5-flash",
+                client=client,
+                date_label="06-12-2026",
+            )
+
+    pesan_ok, used_gemini = asyncio.run(_run_ok())
+    assert used_gemini is True
+    assert "Rilis Model &amp; Tools Baru" in pesan_ok
+    assert "Info Plan / AI Gratis &amp; Murah" in pesan_ok
+    assert "Sorotan Tren AI" in pesan_ok
+    assert "Llama &lt;Next&gt; &amp; Tools Baru" in pesan_ok  # HTML escape aman!
+    assert 'href="https://example.com/gemini-free"' in pesan_ok
+    assert len(pesan_ok) <= TELEGRAM_MAX_LEN
+
+    # Uji fallback saat API key kosong
+    pesan_fb, used_fb = asyncio.run(
+        summarize_digest(sample_items, api_key="", date_label="06-12-2026")
+    )
+    assert used_fb is False
+    assert "Mode ringkasan cepat tanpa Gemini" in pesan_fb
+    assert "https://example.com/gemini-free" in pesan_fb
+
+    # Uji URL berbahaya (javascript:) tidak dijadikan anchor href
+    unsafe_msg = format_digest_message(
+        {"rilis": [{"judul": "Test", "ringkasan": "XSS", "sumber": "X", "url": "javascript:alert(1)"}], "deals": [], "tren": []},
+        date_label="06-12-2026",
+    )
+    assert "javascript:alert" not in unsafe_msg
+
+    print("[OK] Perangkum Gemini REST API, format HTML 3 kategori, escape aman, & fallback terverifikasi.")
+
+def test_digest_scheduler_isolation():
+    """Memverifikasi jadwal AI Digest jam 07:00 WIB, anti kirim ganda, & isolasi error scheduler"""
+    import asyncio
+    from datetime import datetime
+    from config import DIGEST_STATE_FILE, AI_DIGEST_HOUR, AI_DIGEST_MINUTE, WIB
+    from scheduler import run_scheduled_digest_once
+    from storage import load_digest_state
+
+    backup = None
+    if os.path.exists(DIGEST_STATE_FILE):
+        with open(DIGEST_STATE_FILE, "r", encoding="utf-8") as f:
+            backup = f.read()
+        os.remove(DIGEST_STATE_FILE)
+
+    class _DummyBot:
+        def __init__(self):
+            self.sent = []
+
+        async def send_message(self, chat_id, text, parse_mode=None, disable_web_page_preview=None):
+            self.sent.append({
+                "chat_id": chat_id,
+                "text": text,
+                "parse_mode": parse_mode,
+                "disable_web_page_preview": disable_web_page_preview,
+            })
+
+    class _DummyApp:
+        def __init__(self):
+            self.bot = _DummyBot()
+
+    async def _fake_collector(topics=None):
+        return (
+            [{"id": "hn:777", "source": "Hacker News", "title": "AI Update", "url": "https://example.com/777"}],
+            [],
+        )
+
+    async def _fake_summarizer(items, date_label=None):
+        return (f"<b>Digest {date_label}</b>", True)
+
+    async def _failing_collector(topics=None):
+        raise RuntimeError("Simulated total network failure")
+
+    try:
+        app = _DummyApp()
+
+        # 1. Di luar jam jadwal (misal 06:59) -> tidak mengirim
+        wrong_time = datetime(2026, 12, 7, (AI_DIGEST_HOUR - 1) % 24, 59, tzinfo=WIB)
+        sent_wrong = asyncio.run(
+            run_scheduled_digest_once(app, now=wrong_time, collector=_fake_collector, summarizer=_fake_summarizer)
+        )
+        assert sent_wrong is False
+        assert len(app.bot.sent) == 0
+
+        # 2. Tepat jam 07:00 WIB -> mengirim sekali & mencatat state
+        target_time = datetime(2026, 12, 7, AI_DIGEST_HOUR, AI_DIGEST_MINUTE, tzinfo=WIB)
+        sent_ok = asyncio.run(
+            run_scheduled_digest_once(app, now=target_time, collector=_fake_collector, summarizer=_fake_summarizer)
+        )
+        assert sent_ok is True
+        assert len(app.bot.sent) >= 1
+        assert app.bot.sent[0]["parse_mode"] == "HTML"
+        assert app.bot.sent[0]["disable_web_page_preview"] is True
+
+        state = load_digest_state()
+        assert state["last_sent_date"] == "2026-12-07"
+        assert "hn:777" in state["seen_ids"]
+
+        # 3. Panggilan ulang di hari yang sama -> tidak mengirim dua kali
+        prev_count = len(app.bot.sent)
+        sent_again = asyncio.run(
+            run_scheduled_digest_once(app, now=target_time, collector=_fake_collector, summarizer=_fake_summarizer)
+        )
+        assert sent_again is False
+        assert len(app.bot.sent) == prev_count
+
+        # 4. Isolasi error: collector gagal total di hari berikutnya -> tidak boleh raise exception
+        next_day = datetime(2026, 12, 8, AI_DIGEST_HOUR, AI_DIGEST_MINUTE, tzinfo=WIB)
+        sent_err = asyncio.run(
+            run_scheduled_digest_once(app, now=next_day, collector=_failing_collector, summarizer=_fake_summarizer)
+        )
+        assert sent_err is False
+    finally:
+        if backup is not None:
+            with open(DIGEST_STATE_FILE, "w", encoding="utf-8") as f:
+                f.write(backup)
+        elif os.path.exists(DIGEST_STATE_FILE):
+            os.remove(DIGEST_STATE_FILE)
+
+    print("[OK] Scheduler AI Digest (07:00 WIB, anti-duplikat, & isolasi error) terverifikasi.")
+
 if __name__ == "__main__":
     test_handlers()
     test_jadwal_data()
@@ -557,4 +937,8 @@ if __name__ == "__main__":
     test_task_reminder_logic()
     test_daily_briefing()
     test_subscribers()
+    test_digest_state_and_topics()
+    test_scraper_multi_source()
+    test_analyzer_gemini_and_format()
+    test_digest_scheduler_isolation()
     print("[OK] Seluruh self-check pengujian berhasil!")

@@ -19,6 +19,7 @@ config.json
 todo.json
 agenda.json
 rutinitas_selesai.json
+digest_state.json
 *.sqlite3
 *.db
 *.pem
