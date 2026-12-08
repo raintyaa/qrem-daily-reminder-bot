@@ -803,7 +803,7 @@ def test_analyzer_gemini_and_format():
             return await summarize_digest(
                 sample_items,
                 api_key="dummy-gemini-key",
-                model="gemini-2.5-flash",
+                model="gemini-3.6-flash",
                 client=client,
                 date_label="06-12-2026",
             )
@@ -816,6 +816,56 @@ def test_analyzer_gemini_and_format():
     assert "Llama &lt;Next&gt; &amp; Tools Baru" in pesan_ok  # HTML escape aman!
     assert 'href="https://example.com/gemini-free"' in pesan_ok
     assert len(pesan_ok) <= TELEGRAM_MAX_LEN
+
+    # Uji auto-fallback model jika model utama mengembalikan 404
+    called_urls = []
+
+    def mock_model_fallback(request: httpx.Request) -> httpx.Response:
+        called_urls.append(str(request.url))
+        if "gemini-2.5-flash:generateContent" in str(request.url):
+            return httpx.Response(404, json={"error": {"code": 404, "message": "Model closed"}})
+        return httpx.Response(
+            200,
+            text=json.dumps({
+                "candidates": [{"content": {"parts": [{"text": gemini_json_text}]}}]
+            }),
+        )
+
+    async def _run_model_fallback():
+        transport = httpx.MockTransport(mock_model_fallback)
+        async with httpx.AsyncClient(transport=transport) as client:
+            return await summarize_digest(
+                sample_items,
+                api_key="dummy-gemini-key",
+                model="gemini-2.5-flash",
+                client=client,
+                date_label="06-12-2026",
+            )
+
+    _, used_fb_model = asyncio.run(_run_model_fallback())
+    assert used_fb_model is True
+    assert any("gemini-2.5-flash:generateContent" in u for u in called_urls)
+    assert any("gemini-3.6-flash:generateContent" in u for u in called_urls)
+
+    # Uji format alasan error HTTP 404 yang ringkas (tanpa link developer.mozilla.org)
+    def mock_all_404(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(404, json={"error": {"code": 404, "message": "Model not found"}})
+
+    async def _run_all_404():
+        transport = httpx.MockTransport(mock_all_404)
+        async with httpx.AsyncClient(transport=transport) as client:
+            return await summarize_digest(
+                sample_items,
+                api_key="dummy-gemini-key",
+                model="gemini-2.5-flash",
+                client=client,
+                date_label="06-12-2026",
+            )
+
+    pesan_404, used_404 = asyncio.run(_run_all_404())
+    assert used_404 is False
+    assert "HTTP 404: Model not found" in pesan_404
+    assert "developer.mozilla.org" not in pesan_404
 
     # Uji fallback saat API key kosong
     pesan_fb, used_fb = asyncio.run(

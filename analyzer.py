@@ -8,6 +8,8 @@ import httpx
 from config import GEMINI_API_KEY, GEMINI_MODEL, get_now_wib
 
 GEMINI_API_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
+DEFAULT_GEMINI_MODEL = "gemini-3.6-flash"
+FALLBACK_GEMINI_MODELS = ("gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-3-flash-preview")
 GEMINI_TIMEOUT = 25.0
 TELEGRAM_MAX_LEN = 4000
 
@@ -108,19 +110,44 @@ def parse_gemini_json(raw_text: str) -> dict:
     return result
 
 
+def _short_error_reason(exc: Exception) -> str:
+    """Meringkas pesan error HTTP/runtime agar aman & ringkas ditampilkan di Telegram"""
+    if isinstance(exc, httpx.HTTPStatusError):
+        status = exc.response.status_code
+        detail = ""
+        try:
+            err_json = exc.response.json()
+            if isinstance(err_json, dict):
+                err_obj = err_json.get("error")
+                if isinstance(err_obj, dict):
+                    detail = str(err_obj.get("message") or "").strip()
+        except Exception:
+            detail = ""
+        if detail:
+            first_line = " ".join(detail.split())
+            text = f"HTTP {status}: {first_line}"
+        else:
+            text = f"HTTP {status}"
+        return text[:137].rstrip() + "..." if len(text) > 140 else text
+
+    first_line = (str(exc).splitlines()[0] if str(exc) else exc.__class__.__name__).strip()
+    return first_line[:137].rstrip() + "..." if len(first_line) > 140 else first_line
+
+
 async def call_gemini_api(
     prompt: str,
     api_key: str | None = None,
     model: str | None = None,
     client: httpx.AsyncClient | None = None,
 ) -> dict:
-    """Memanggil Gemini REST API (generateContent) tanpa dependency SDK tambahan"""
+    """Memanggil Gemini REST API (generateContent) dengan auto-fallback jika model 404/503"""
     key = (api_key if api_key is not None else GEMINI_API_KEY).strip()
     if not key or key == "your_gemini_api_key_here":
         raise RuntimeError("GEMINI_API_KEY belum dikonfigurasi.")
 
-    model_name = (model or GEMINI_MODEL or "gemini-2.5-flash").strip()
-    endpoint = f"{GEMINI_API_BASE}/{model_name}:generateContent"
+    primary = (model or GEMINI_MODEL or DEFAULT_GEMINI_MODEL).strip()
+    candidate_models = list(dict.fromkeys([primary, *FALLBACK_GEMINI_MODELS]))
+
     payload = {
         "contents": [{"role": "user", "parts": [{"text": prompt}]}],
         "generationConfig": {
@@ -136,14 +163,21 @@ async def call_gemini_api(
     owns_client = client is None
     http_client = client if client is not None else httpx.AsyncClient(timeout=httpx.Timeout(GEMINI_TIMEOUT))
     try:
-        resp = await http_client.post(endpoint, headers=headers, json=payload)
-        resp.raise_for_status()
-        body = resp.json()
+        body = None
+        for idx, model_name in enumerate(candidate_models):
+            endpoint = f"{GEMINI_API_BASE}/{model_name}:generateContent"
+            resp = await http_client.post(endpoint, headers=headers, json=payload)
+            if resp.status_code in (404, 503) and idx < len(candidate_models) - 1:
+                print(f"[AI Digest] Model '{model_name}' HTTP {resp.status_code}, mencoba model cadangan...")
+                continue
+            resp.raise_for_status()
+            body = resp.json()
+            break
     finally:
         if owns_client:
             await http_client.aclose()
 
-    candidates = body.get("candidates") or []
+    candidates = (body or {}).get("candidates") or []
     if not candidates:
         raise RuntimeError("Gemini tidak mengembalikan kandidat jawaban.")
     parts = candidates[0].get("content", {}).get("parts") or []
@@ -277,4 +311,4 @@ async def summarize_digest(
         return format_digest_message(summary, date_label=date_label), True
     except Exception as e:
         print(f"[AI Digest] Gemini API gagal, memakai fallback: {e}")
-        return format_fallback_digest(items, reason=str(e), date_label=date_label), False
+        return format_fallback_digest(items, reason=_short_error_reason(e), date_label=date_label), False
