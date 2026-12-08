@@ -7,7 +7,7 @@ from urllib.parse import quote_plus, urlparse, urlunparse
 
 import httpx
 
-from config import APIFY_API_TOKEN
+from config import APIFY_API_TOKEN, ENABLE_REDDIT_SCRAPER
 
 HTTP_TIMEOUT = 12.0
 USER_AGENT = "QremAIDigestBot/1.0 (+https://github.com/raintyaa/qrem-daily-reminder-bot)"
@@ -259,18 +259,49 @@ async def fetch_reddit_feeds(
     subreddits: tuple = DEFAULT_REDDIT_SUBS,
     limit_per_sub: int = 6,
 ) -> tuple:
-    """Mengambil feed dari seluruh subreddit AI dengan isolasi error per subreddit"""
-    tasks = [fetch_reddit_subreddit(client, sub, limit=limit_per_sub) for sub in subreddits]
-    results = await asyncio.gather(*tasks, return_exceptions=True)
+    """Mengambil feed dari subreddit AI secara berurutan dengan jeda singkat & isolasi error"""
+    if not subreddits:
+        return [], []
 
     items = []
     errors = []
-    for sub, res in zip(subreddits, results):
-        if isinstance(res, Exception):
+    for idx, sub in enumerate(subreddits):
+        if idx > 0:
+            await asyncio.sleep(0.4)
+        try:
+            sub_items = await fetch_reddit_subreddit(client, sub, limit=limit_per_sub)
+            items.extend(sub_items)
+        except Exception as res:
             errors.append(f"Reddit r/{sub}: {res}")
-        else:
-            items.extend(res)
     return items, errors
+
+
+async def fetch_google_news_global_ai(client: httpx.AsyncClient, limit: int = 10) -> list:
+    """Mengambil berita rilis AI, open-source, dan promo API global via Google News Search RSS"""
+    query = '(LLM OR Gemini OR Claude OR OpenAI OR DeepSeek OR "free AI API") when:2d'
+    url = (
+        "https://news.google.com/rss/search"
+        f"?q={quote_plus(query)}&hl=en-US&gl=US&ceid=US:en"
+    )
+    resp = await client.get(url)
+    resp.raise_for_status()
+    return parse_rss_xml(resp.text, source_name="Google News Global AI", limit=limit)
+
+
+async def fetch_huggingface_blog(client: httpx.AsyncClient, limit: int = 8) -> list:
+    """Mengambil artikel rilis model & tools open-source terbaru dari Hugging Face Blog RSS"""
+    url = "https://huggingface.co/blog/feed.xml"
+    resp = await client.get(url)
+    resp.raise_for_status()
+    return parse_rss_xml(resp.text, source_name="Hugging Face Blog", limit=limit)
+
+
+async def fetch_techcrunch_ai(client: httpx.AsyncClient, limit: int = 8) -> list:
+    """Mengambil berita tren & produk AI terbaru dari TechCrunch AI RSS"""
+    url = "https://techcrunch.com/category/artificial-intelligence/feed/"
+    resp = await client.get(url)
+    resp.raise_for_status()
+    return parse_rss_xml(resp.text, source_name="TechCrunch AI", limit=limit)
 
 
 async def fetch_hackernews_stories(client: httpx.AsyncClient, limit: int = 12) -> list:
@@ -308,7 +339,7 @@ async def fetch_hackernews_stories(client: httpx.AsyncClient, limit: int = 12) -
 async def collect_all_sources(
     topics: list | None = None,
     client: httpx.AsyncClient | None = None,
-    subreddits: tuple = DEFAULT_REDDIT_SUBS,
+    subreddits: tuple | None = None,
     include_local_threads: bool = False,
     local_threads_fetcher=None,
 ) -> tuple:
@@ -317,6 +348,7 @@ async def collect_all_sources(
     Jika satu sumber gagal/timeout, sumber lainnya tetap berjalan normal.
     """
     active_topics = list(topics) if topics else ["AI gratis", "model AI baru", "promo AI", "Claude", "Gemini"]
+    active_subs = subreddits if subreddits is not None else (DEFAULT_REDDIT_SUBS if ENABLE_REDDIT_SCRAPER else ())
     owns_client = client is None
     http_client = client if client is not None else build_http_client()
 
@@ -329,11 +361,24 @@ async def collect_all_sources(
         return await scrape_threads_home_feed()
 
     try:
-        gnews_res, threads_res, apify_res, reddit_res, hn_res, local_threads_res = await asyncio.gather(
+        (
+            gnews_id_res,
+            gnews_global_res,
+            threads_res,
+            apify_res,
+            hf_res,
+            tc_res,
+            reddit_res,
+            hn_res,
+            local_threads_res,
+        ) = await asyncio.gather(
             fetch_google_news_id(http_client, active_topics),
+            fetch_google_news_global_ai(http_client),
             fetch_threads_rss(http_client, active_topics),
             fetch_apify_threads(http_client, active_topics),
-            fetch_reddit_feeds(http_client, subreddits=subreddits),
+            fetch_huggingface_blog(http_client),
+            fetch_techcrunch_ai(http_client),
+            fetch_reddit_feeds(http_client, subreddits=active_subs),
             fetch_hackernews_stories(http_client),
             _fetch_local_threads(),
             return_exceptions=True,
@@ -346,9 +391,12 @@ async def collect_all_sources(
     errors = []
 
     for label, result in (
-        ("Google News ID", gnews_res),
+        ("Google News ID", gnews_id_res),
+        ("Google News Global AI", gnews_global_res),
         ("Threads RSS", threads_res),
         ("Threads Apify", apify_res),
+        ("Hugging Face Blog", hf_res),
+        ("TechCrunch AI", tc_res),
         ("Hacker News", hn_res),
         ("Threads Home (Lokal)", local_threads_res),
     ):

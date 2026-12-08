@@ -686,12 +686,46 @@ def test_scraper_multi_source():
         ]
     }
 
+    gnews_global_xml = """<?xml version="1.0" encoding="UTF-8"?>
+    <rss version="2.0"><channel>
+      <item>
+        <title>OpenAI &amp; DeepSeek Global Trend</title>
+        <link>https://global.example.com/ai-trend</link>
+        <description>Global AI update.</description>
+      </item>
+    </channel></rss>"""
+
+    hf_xml = """<?xml version="1.0" encoding="UTF-8"?>
+    <feed xmlns="http://www.w3.org/2005/Atom">
+      <entry>
+        <id>hf_blog_1</id>
+        <title>Open-Source Fine-Tuning Guide</title>
+        <link href="https://huggingface.co/blog/open-source-guide"/>
+        <summary>Release notes from Hugging Face.</summary>
+      </entry>
+    </feed>"""
+
+    tc_xml = """<?xml version="1.0" encoding="UTF-8"?>
+    <rss version="2.0"><channel>
+      <item>
+        <title>New AI Startup Funding</title>
+        <link>https://techcrunch.com/2026/12/08/ai-startup/</link>
+        <description>TechCrunch AI coverage.</description>
+      </item>
+    </channel></rss>"""
+
     def mock_handler(request: httpx.Request) -> httpx.Response:
         url = str(request.url)
         if "news.google.com" in url and "threads.net" in url:
             return httpx.Response(503, text="Service Unavailable")
+        if "news.google.com" in url and "hl=en-US" in url:
+            return httpx.Response(200, text=gnews_global_xml)
         if "news.google.com" in url:
             return httpx.Response(200, text=gnews_xml)
+        if "huggingface.co/blog/feed.xml" in url:
+            return httpx.Response(200, text=hf_xml)
+        if "techcrunch.com/category/artificial-intelligence/feed/" in url:
+            return httpx.Response(200, text=tc_xml)
         if "reddit.com/r/LocalLLaMA/hot.json" in url:
             return httpx.Response(200, text=json.dumps(reddit_json))
         if "reddit.com/r/ClaudeAI/hot.json" in url:
@@ -716,15 +750,18 @@ def test_scraper_multi_source():
     assert any("Threads RSS" in e for e in errors), f"Error Threads RSS tidak tercatat: {errors}"
     sources = {i["source"] for i in items}
     assert "Google News ID" in sources
+    assert "Google News Global AI" in sources
+    assert "Hugging Face Blog" in sources
+    assert "TechCrunch AI" in sources
     assert "Reddit r/LocalLLaMA" in sources
     assert "Reddit r/ClaudeAI" in sources  # sukses lewat fallback Atom RSS!
     assert "Hacker News" in sources
     # Stickied post & URL duplikat harus tersaring
     titles = [i["title"] for i in items]
     assert "Weekly Megathread" not in titles
-    assert len(items) == 4, f"Harusnya 4 item unik setelah deduplikasi, dapat {len(items)}: {titles}"
+    assert len(items) == 7, f"Harusnya 7 item unik setelah deduplikasi, dapat {len(items)}: {titles}"
 
-    print("[OK] Multi-source scraper (Google News, Reddit JSON/RSS fallback, HN Algolia, & isolasi error) terverifikasi.")
+    print("[OK] Multi-source scraper (Google News ID/Global, HF Blog, TechCrunch AI, Reddit fallback, HN, & isolasi error) terverifikasi.")
 
 def test_analyzer_gemini_and_format():
     """Memverifikasi perangkum Gemini REST API (mocked), format HTML 3 kategori, escape aman, & mode fallback"""

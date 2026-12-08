@@ -69,6 +69,7 @@ except ValueError:
     RAILWAY_CHECK_INTERVAL = 120
 
 ENABLE_CLOUD_DIGEST_SCHEDULER = _env_bool("ENABLE_CLOUD_DIGEST_SCHEDULER", True)
+ENABLE_REDDIT_SCRAPER = _env_bool("ENABLE_REDDIT_SCRAPER", False)
 
 _raw_threads_profile = os.getenv("THREADS_PROFILE_DIR", ".threads_profile").strip() or ".threads_profile"
 THREADS_PROFILE_DIR = (

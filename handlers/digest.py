@@ -3,7 +3,7 @@ from telegram import Update
 from telegram.ext import ContextTypes
 
 from analyzer import summarize_digest
-from config import AI_DIGEST_HOUR, AI_DIGEST_MINUTE, GEMINI_MODEL
+from config import AI_DIGEST_HOUR, AI_DIGEST_MINUTE, ENABLE_REDDIT_SCRAPER, GEMINI_MODEL
 from scraper import collect_all_sources
 from storage import (
     add_digest_topic,
@@ -98,12 +98,17 @@ async def listpantau_command(update: Update, context: ContextTypes.DEFAULT_TYPE)
         f"{idx}. <code>{html.escape(t)}</code>" for idx, t in enumerate(topics, 1)
     )
     jam_str = f"{AI_DIGEST_HOUR:02d}:{AI_DIGEST_MINUTE:02d} WIB"
+    sumber_aktif = (
+        "Google News ID &amp; Global, Threads, Hugging Face Blog, TechCrunch AI, Hacker News"
+    )
+    if ENABLE_REDDIT_SCRAPER:
+        sumber_aktif += ", Reddit"
+
     pesan = (
         "📡 <b>PENGATURAN AI NEWS &amp; DEALS DIGEST</b>\n\n"
         f"⏰ <b>Jadwal Harian:</b> Setiap hari pukul <b>{jam_str}</b>\n"
         f"🧠 <b>Perangkum:</b> Gemini API (<code>{html.escape(GEMINI_MODEL)}</code>)\n"
-        "🌐 <b>Sumber Aktif:</b> Google News ID, Threads RSS, Reddit "
-        "(r/LocalLLaMA, r/ClaudeAI, r/ChatGPTCoding, r/artificial), Hacker News\n\n"
+        f"🌐 <b>Sumber Aktif:</b> {sumber_aktif}\n\n"
         f"🏷️ <b>Topik Pantauan Aktif ({len(topics)}):</b>\n"
         f"{baris_topik}\n\n"
         "💡 <i>Gunakan <code>/pantau [Topik]</code> untuk menambah atau "
