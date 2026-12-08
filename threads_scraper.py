@@ -12,6 +12,7 @@ from config import (
 )
 from scraper import clean_html_text, normalize_item
 
+THREADS_BASE_URL = "https://www.threads.com"
 THREADS_URL_PATTERNS = ("https://www.threads.com/", "https://www.threads.net/")
 _POST_ID_RE = re.compile(r"/@[^/]+/post/([A-Za-z0-9_-]+)")
 _USERNAME_RE = re.compile(r"/@([^/]+)/")
@@ -49,7 +50,7 @@ def _normalize_threads_url(raw_url: str) -> str:
     if url.startswith("//"):
         return f"https:{url}"
     if url.startswith("/"):
-        return f"https://www.threads.net{url}"
+        return f"{THREADS_BASE_URL}{url}"
     return url
 
 
@@ -186,7 +187,7 @@ async def login_threads_session(
         )
         try:
             page = context.pages[0] if context.pages else await context.new_page()
-            await page.goto("https://www.threads.net/login", wait_until="domcontentloaded", timeout=30000)
+            await page.goto(f"{THREADS_BASE_URL}/login", wait_until="domcontentloaded", timeout=30000)
             print("\n[Threads Login] Silakan login akun Threads kamu di jendela browser yang terbuka.")
             print(f"[Threads Login] Sesi akan tersimpan otomatis di: {target_dir}")
             await asyncio.to_thread(
@@ -224,7 +225,7 @@ async def scrape_threads_home_feed(
         )
         try:
             page = context.pages[0] if context.pages else await context.new_page()
-            await page.goto("https://www.threads.net/", wait_until="domcontentloaded", timeout=30000)
+            await page.goto(f"{THREADS_BASE_URL}/", wait_until="domcontentloaded", timeout=30000)
             await asyncio.sleep(2.0)
 
             current_url = (page.url or "").lower()
@@ -257,14 +258,20 @@ def _main() -> None:
     parser.add_argument("--login", action="store_true", help="Buka browser untuk login manual & simpan profil sesi.")
     parser.add_argument("--test", action="store_true", help="Uji tarik postingan Home Feed Threads.")
     parser.add_argument("--headed", action="store_true", help="Jalankan browser dengan UI terlihat (non-headless).")
+    parser.add_argument("--channel", default=None, help="Channel browser sistem (misal: msedge atau chrome).")
     args = parser.parse_args()
 
     if args.login:
-        asyncio.run(login_threads_session())
+        asyncio.run(login_threads_session(channel=args.channel))
         return
 
     if args.test:
-        posts = asyncio.run(scrape_threads_home_feed(headless=False if args.headed else None))
+        posts = asyncio.run(
+            scrape_threads_home_feed(
+                headless=False if args.headed else None,
+                channel=args.channel,
+            )
+        )
         print(f"[Threads Test] Berhasil menarik {len(posts)} postingan unik:")
         for i, item in enumerate(posts[:10], 1):
             print(f"{i}. [{item['source']}] {item['title']} -> {item['url']}")

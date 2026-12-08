@@ -1056,7 +1056,7 @@ def test_threads_post_parser():
     assert len(parsed) == 2, f"Harusnya terpotong ke max_posts=2 setelah deduplikasi, dapat {len(parsed)}"
     assert parsed[0]["id"] == "threads_home:POST001"
     assert parsed[0]["source"] == "Threads Home (@rakha_ai)"
-    assert parsed[0]["url"] == "https://www.threads.net/@rakha_ai/post/POST001"
+    assert parsed[0]["url"] == "https://www.threads.com/@rakha_ai/post/POST001"
     assert parsed[1]["id"] == "threads_home:POST002"
 
     print("[OK] Parser & deduplikasi postingan Threads lokal terverifikasi.")
