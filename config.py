@@ -61,7 +61,7 @@ RUTINITAS_SELESAI_FILE = os.path.join(BASE_DIR, "rutinitas_selesai.json")
 CONFIG_FILE = os.path.join(BASE_DIR, "config.json")
 DIGEST_STATE_FILE = os.path.join(BASE_DIR, "digest_state.json")
 
-# Konfigurasi Mode Hybrid (Auto-Failover Railway & Playwright Threads Lokal)
+# Konfigurasi Mode Hybrid (Auto-Failover Railway & Sumber Opsional)
 RAILWAY_HEALTH_URL = os.getenv("RAILWAY_HEALTH_URL", "").strip()
 try:
     RAILWAY_CHECK_INTERVAL = max(15, int(os.getenv("RAILWAY_CHECK_INTERVAL", "120")))
@@ -70,16 +70,3 @@ except ValueError:
 
 ENABLE_CLOUD_DIGEST_SCHEDULER = _env_bool("ENABLE_CLOUD_DIGEST_SCHEDULER", True)
 ENABLE_REDDIT_SCRAPER = _env_bool("ENABLE_REDDIT_SCRAPER", False)
-
-_raw_threads_profile = os.getenv("THREADS_PROFILE_DIR", ".threads_profile").strip() or ".threads_profile"
-THREADS_PROFILE_DIR = (
-    _raw_threads_profile
-    if os.path.isabs(_raw_threads_profile)
-    else os.path.join(BASE_DIR, _raw_threads_profile)
-)
-THREADS_HEADLESS = _env_bool("THREADS_HEADLESS", True)
-THREADS_BROWSER_CHANNEL = os.getenv("THREADS_BROWSER_CHANNEL", "").strip() or None
-try:
-    THREADS_MAX_POSTS = max(1, min(60, int(os.getenv("THREADS_MAX_POSTS", "25"))))
-except ValueError:
-    THREADS_MAX_POSTS = 25

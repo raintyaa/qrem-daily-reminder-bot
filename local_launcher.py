@@ -9,7 +9,6 @@ import httpx
 
 from config import BASE_DIR, RAILWAY_CHECK_INTERVAL, RAILWAY_HEALTH_URL
 from local_digest import run_local_digest
-from threads_scraper import has_saved_threads_profile
 
 
 async def is_railway_healthy(
@@ -45,7 +44,7 @@ async def is_railway_healthy(
 class HybridLauncher:
     """
     Orkestrator mode hybrid di laptop lokal:
-    1. Menjalankan AI News & Deals Digest (+ Home Feed Threads) harian secara catch-up.
+    1. Menjalankan Daily Viral & Trending Radar harian secara catch-up.
     2. Memantau health-check Railway: jika Railway mati/kosong, menyalakan bot.py lokal
        sebagai fallback daily reminder; jika Railway aktif kembali, mematikan bot.py lokal
        agar tidak terjadi bentrok 409 Conflict di Telegram.
@@ -55,7 +54,6 @@ class HybridLauncher:
         self,
         health_url: str | None = None,
         check_interval: int | None = None,
-        include_threads: bool = True,
         enable_failover: bool = True,
         health_checker=None,
         digest_runner=None,
@@ -64,7 +62,6 @@ class HybridLauncher:
         self.health_url = (health_url if health_url is not None else RAILWAY_HEALTH_URL).strip()
         interval_val = check_interval if check_interval is not None else RAILWAY_CHECK_INTERVAL
         self.check_interval = max(15, int(interval_val))
-        self.include_threads = bool(include_threads)
         self.enable_failover = bool(enable_failover)
 
         self.health_checker = health_checker if health_checker is not None else is_railway_healthy
@@ -112,12 +109,12 @@ class HybridLauncher:
         print("[Launcher] Bot lokal dihentikan.")
 
     async def tick(self) -> dict:
-        """Menjalankan 1 siklus digest harian + pengecekan failover Railway"""
+        """Menjalankan 1 siklus radar tren harian + pengecekan failover Railway"""
         digest_result = None
         try:
-            digest_result = await self.digest_runner(force=False, include_threads=self.include_threads)
+            digest_result = await self.digest_runner(force=False)
         except Exception as e:
-            print(f"[Launcher] Error pada siklus AI Digest (terisolasi): {e}")
+            print(f"[Launcher] Error pada siklus Trending Radar (terisolasi): {e}")
             digest_result = {"ran": True, "sent": False, "items_count": 0, "reason": str(e)}
 
         railway_ok = None
@@ -164,21 +161,17 @@ class HybridLauncher:
 def _print_startup_banner(launcher: HybridLauncher, run_once: bool) -> None:
     """Menampilkan ringkasan status konfigurasi Mode Hybrid saat worker dimulai"""
     health_status = launcher.health_url if launcher.health_url else "(kosong -> fallback lokal otomatis)"
-    threads_status = "aktif (profil tersimpan)" if (launcher.include_threads and has_saved_threads_profile()) else (
-        "belum login (jalankan threads_scraper.py --login)" if launcher.include_threads else "dinonaktifkan (--no-threads)"
-    )
     print("=== Qrem Hybrid Worker ===")
     print(f"Mode            : {'1x tick (--once)' if run_once else f'Daemon (interval {launcher.check_interval}s)'}")
     print(f"Failover Railway: {'Aktif' if launcher.enable_failover else 'Nonaktif (--no-failover)'}")
     print(f"Railway Health  : {health_status}")
-    print(f"Threads Lokal   : {threads_status}")
+    print("Trending Radar  : Google Trends ID/US + Google News Viral + HN (07:00 WIB)")
     print("==========================")
 
 
 async def _run_cli_async(args) -> None:
     launcher = HybridLauncher(
         check_interval=args.interval,
-        include_threads=not args.no_threads,
         enable_failover=not args.no_failover,
     )
     _print_startup_banner(launcher, run_once=args.once)
@@ -210,10 +203,9 @@ async def _run_cli_async(args) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Launcher Hybrid Qrem: scraping Threads lokal + AI Digest + Auto-Failover Railway."
+        description="Launcher Hybrid Qrem: Daily Viral & Trending Radar + Auto-Failover Railway."
     )
-    parser.add_argument("--once", action="store_true", help="Jalankan 1 siklus digest & cek failover lalu keluar.")
-    parser.add_argument("--no-threads", action="store_true", help="Lewati scraping Home Feed Threads lokal.")
+    parser.add_argument("--once", action="store_true", help="Jalankan 1 siklus radar tren & cek failover lalu keluar.")
     parser.add_argument("--no-failover", action="store_true", help="Jangan nyalakan bot.py fallback lokal.")
     parser.add_argument("--interval", type=int, default=RAILWAY_CHECK_INTERVAL, help="Interval cek Railway (detik, min 15).")
     args = parser.parse_args()

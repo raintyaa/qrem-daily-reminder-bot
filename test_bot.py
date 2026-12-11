@@ -42,12 +42,12 @@ def test_handlers():
         "tambahtugas", "edittugas", "listtugas", "selesai",
         "todo", "edittodo", "listtodo", "berestodo",
         "tambahagenda", "agenda", "hapusagenda",
-        "aidigest", "pantau", "listpantau", "hapuspantau",
+        "trending", "aidigest", "pantau", "listpantau", "hapuspantau",
     }
     for cmd in expected_commands:
         assert cmd in flat_commands, f"Handler /{cmd} tidak terdaftar!"
     
-    print("[OK] Semua 23 handler terdaftar dengan benar.")
+    print("[OK] Semua 23 handler (termasuk /trending & alias /aidigest) terdaftar dengan benar.")
 
 def test_jadwal_data():
     """Memverifikasi data jadwal dan rutinitas dapat dimuat dengan baik"""
@@ -616,19 +616,51 @@ def test_digest_state_and_topics():
     print("[OK] Logika state AI Digest, deduplikasi ID, & CRUD topik terverifikasi.")
 
 def test_scraper_multi_source():
-    """Memverifikasi multi-source scraper (Google News RSS, Threads, Reddit JSON/RSS fallback, HN Algolia) & isolasi error"""
+    """Memverifikasi multi-source scraper (Google Trends ID/US, Google News Top/Viral, HN, Reddit fallback) & isolasi error"""
     import asyncio
     import json
     import httpx
     from scraper import collect_all_sources
 
-    gnews_xml = """<?xml version="1.0" encoding="UTF-8"?>
+    trends_id_xml = """<?xml version="1.0" encoding="UTF-8"?>
+    <rss xmlns:ht="https://trends.google.com/trending/rss" version="2.0"><channel>
+      <item>
+        <title>fenomena hujan es</title>
+        <ht:approx_traffic>50K+</ht:approx_traffic>
+        <link>https://trends.google.com/trending/rss?geo=ID</link>
+        <pubDate>Fri, 11 Dec 2026 07:00:00 GMT</pubDate>
+        <ht:news_item>
+          <ht:news_item_title>Hujan Es Landa Beberapa Wilayah Sore Ini</ht:news_item_title>
+          <ht:news_item_url>https://news.example.com/hujan-es</ht:news_item_url>
+          <ht:news_item_source>Kompas</ht:news_item_source>
+        </ht:news_item>
+      </item>
+    </channel></rss>"""
+
+    gnews_top_xml = """<?xml version="1.0" encoding="UTF-8"?>
     <rss version="2.0"><channel>
       <item>
-        <title>Gemini Free Tier Naik Kuota</title>
-        <link>https://news.example.com/gemini-free/</link>
-        <description>&lt;b&gt;Promo AI gratis&lt;/b&gt; untuk developer Indonesia.</description>
-        <pubDate>Thu, 03 Dec 2026 07:00:00 GMT</pubDate>
+        <title>Berita Utama Nasional Hari Ini</title>
+        <link>https://news.example.com/top-id</link>
+        <description>Sorotan isu nasional Indonesia.</description>
+      </item>
+    </channel></rss>"""
+
+    gnews_viral_xml = """<?xml version="1.0" encoding="UTF-8"?>
+    <rss version="2.0"><channel>
+      <item>
+        <title>Video Warung Unik Viral di Medsos</title>
+        <link>https://news.example.com/viral-id</link>
+        <description>Ramai dibicarakan warganet.</description>
+      </item>
+    </channel></rss>"""
+
+    custom_topic_xml = """<?xml version="1.0" encoding="UTF-8"?>
+    <rss version="2.0"><channel>
+      <item>
+        <title>Inovasi Teknologi Baterai Baru</title>
+        <link>https://news.example.com/topik-tekno</link>
+        <description>Update teknologi terbaru.</description>
       </item>
     </channel></rss>"""
 
@@ -676,56 +708,28 @@ def test_scraper_multi_source():
                 "points": 310,
                 "created_at": "2026-12-03T06:00:00Z",
             },
-            # Duplikat URL dengan Google News untuk uji deduplikasi
+            # Duplikat URL dengan Top Stories untuk uji deduplikasi
             {
                 "objectID": "999002",
-                "title": "Duplicate Gemini Free Tier",
-                "url": "https://news.example.com/gemini-free",
+                "title": "Duplicate Top Story",
+                "url": "https://news.example.com/top-id",
                 "points": 50,
             },
         ]
     }
 
-    gnews_global_xml = """<?xml version="1.0" encoding="UTF-8"?>
-    <rss version="2.0"><channel>
-      <item>
-        <title>OpenAI &amp; DeepSeek Global Trend</title>
-        <link>https://global.example.com/ai-trend</link>
-        <description>Global AI update.</description>
-      </item>
-    </channel></rss>"""
-
-    hf_xml = """<?xml version="1.0" encoding="UTF-8"?>
-    <feed xmlns="http://www.w3.org/2005/Atom">
-      <entry>
-        <id>hf_blog_1</id>
-        <title>Open-Source Fine-Tuning Guide</title>
-        <link href="https://huggingface.co/blog/open-source-guide"/>
-        <summary>Release notes from Hugging Face.</summary>
-      </entry>
-    </feed>"""
-
-    tc_xml = """<?xml version="1.0" encoding="UTF-8"?>
-    <rss version="2.0"><channel>
-      <item>
-        <title>New AI Startup Funding</title>
-        <link>https://techcrunch.com/2026/12/08/ai-startup/</link>
-        <description>TechCrunch AI coverage.</description>
-      </item>
-    </channel></rss>"""
-
     def mock_handler(request: httpx.Request) -> httpx.Response:
         url = str(request.url)
-        if "news.google.com" in url and "threads.net" in url:
+        if "trends.google.com/trending/rss?geo=ID" in url:
+            return httpx.Response(200, text=trends_id_xml)
+        if "trends.google.com/trending/rss?geo=US" in url:
             return httpx.Response(503, text="Service Unavailable")
-        if "news.google.com" in url and "hl=en-US" in url:
-            return httpx.Response(200, text=gnews_global_xml)
-        if "news.google.com" in url:
-            return httpx.Response(200, text=gnews_xml)
-        if "huggingface.co/blog/feed.xml" in url:
-            return httpx.Response(200, text=hf_xml)
-        if "techcrunch.com/category/artificial-intelligence/feed/" in url:
-            return httpx.Response(200, text=tc_xml)
+        if "news.google.com/rss/search" in url and "ramai" in url:
+            return httpx.Response(200, text=gnews_viral_xml)
+        if "news.google.com/rss/search" in url:
+            return httpx.Response(200, text=custom_topic_xml)
+        if "news.google.com/rss" in url:
+            return httpx.Response(200, text=gnews_top_xml)
         if "reddit.com/r/LocalLLaMA/hot.json" in url:
             return httpx.Response(200, text=json.dumps(reddit_json))
         if "reddit.com/r/ClaudeAI/hot.json" in url:
@@ -740,19 +744,19 @@ def test_scraper_multi_source():
         transport = httpx.MockTransport(mock_handler)
         async with httpx.AsyncClient(transport=transport) as client:
             return await collect_all_sources(
-                topics=["AI gratis", "Gemini"],
+                topics=["teknologi"],
                 client=client,
                 subreddits=("LocalLLaMA", "ClaudeAI"),
             )
 
     items, errors = asyncio.run(_run())
-    # Threads RSS gagal (503) harus terisolasi di errors tanpa menggagalkan sumber lain
-    assert any("Threads RSS" in e for e in errors), f"Error Threads RSS tidak tercatat: {errors}"
+    # Google Trends US gagal (503) harus terisolasi di errors tanpa menggagalkan sumber lain
+    assert any("Google Trends US" in e for e in errors), f"Error Google Trends US tidak tercatat: {errors}"
     sources = {i["source"] for i in items}
-    assert "Google News ID" in sources
-    assert "Google News Global AI" in sources
-    assert "Hugging Face Blog" in sources
-    assert "TechCrunch AI" in sources
+    assert "Google Trends ID" in sources
+    assert "Google News Top ID" in sources
+    assert "Google News Viral ID" in sources
+    assert "Topik Pantauan" in sources
     assert "Reddit r/LocalLLaMA" in sources
     assert "Reddit r/ClaudeAI" in sources  # sukses lewat fallback Atom RSS!
     assert "Hacker News" in sources
@@ -761,10 +765,10 @@ def test_scraper_multi_source():
     assert "Weekly Megathread" not in titles
     assert len(items) == 7, f"Harusnya 7 item unik setelah deduplikasi, dapat {len(items)}: {titles}"
 
-    print("[OK] Multi-source scraper (Google News ID/Global, HF Blog, TechCrunch AI, Reddit fallback, HN, & isolasi error) terverifikasi.")
+    print("[OK] Multi-source scraper (Google Trends ID/US, Google News Top/Viral, HN, Reddit fallback, & isolasi error) terverifikasi.")
 
 def test_analyzer_gemini_and_format():
-    """Memverifikasi perangkum Gemini REST API (mocked), format HTML 3 kategori, escape aman, & mode fallback"""
+    """Memverifikasi perangkum Gemini REST API (mocked), format HTML 3 kategori viral/tren, escape aman, & mode fallback"""
     import asyncio
     import json
     import httpx
@@ -772,54 +776,54 @@ def test_analyzer_gemini_and_format():
 
     sample_items = [
         {
+            "id": "gtrends:id:hujan-es",
+            "source": "Google Trends ID",
+            "title": "fenomena hujan es (50K+) — Hujan Es Landa Kota",
+            "url": "https://example.com/hujan-es",
+            "snippet": "Ramai dibahas warga sore ini.",
+            "score": 50000,
+        },
+        {
+            "id": "gtrends:us:global-event",
+            "source": "Google Trends US",
+            "title": "Global Internet Event (200K+) — Viral Worldwide",
+            "url": "https://example.com/global-trend",
+            "snippet": "Topik dunia yang sedang naik daun.",
+            "score": 200000,
+        },
+        {
             "id": "hn:10",
             "source": "Hacker News",
             "title": "Llama <Next> & Tools Baru",
             "url": "https://example.com/llama-next",
-            "snippet": "Open-weight model baru.",
+            "snippet": "Rilis model open-weight terbaru.",
             "score": 250,
-        },
-        {
-            "id": "gnews:20",
-            "source": "Google News ID",
-            "title": "Promo Free API Tier Gemini",
-            "url": "https://example.com/gemini-free",
-            "snippet": "Gratis untuk developer.",
-            "score": 100,
-        },
-        {
-            "id": "reddit:30",
-            "source": "Reddit r/ClaudeAI",
-            "title": "Tren Agentic Coding 2026",
-            "url": "https://example.com/agentic",
-            "snippet": "Diskusi tren coding AI.",
-            "score": 180,
         },
     ]
 
     gemini_json_text = json.dumps({
-        "rilis": [
+        "viral_id": [
+            {
+                "judul": "Fenomena Hujan Es Viral",
+                "ringkasan": "Pencarian melonjak 50K+ karena warga membagikan video hujan es.",
+                "sumber": "Google Trends ID",
+                "url": "https://example.com/hujan-es",
+            }
+        ],
+        "tren_global": [
+            {
+                "judul": "Tren Internet Global",
+                "ringkasan": "Diskusi topik dunia ramai dibahas di berbagai platform internasional.",
+                "sumber": "Google Trends US",
+                "url": "https://example.com/global-trend",
+            }
+        ],
+        "isu_tekno": [
             {
                 "judul": "Llama <Next> & Tools Baru",
                 "ringkasan": "Model open-weight baru dirilis dengan performa tinggi.",
                 "sumber": "Hacker News",
                 "url": "https://example.com/llama-next",
-            }
-        ],
-        "deals": [
-            {
-                "judul": "Promo Free API Tier Gemini",
-                "ringkasan": "Kuota gratis baru tersedia di Google AI Studio.",
-                "sumber": "Google News ID",
-                "url": "https://example.com/gemini-free",
-            }
-        ],
-        "tren": [
-            {
-                "judul": "Tren Agentic Coding 2026",
-                "ringkasan": "Workflow coding berbasis agent makin banyak dipakai developer.",
-                "sumber": "Reddit r/ClaudeAI",
-                "url": "https://example.com/agentic",
             }
         ],
     })
@@ -842,16 +846,17 @@ def test_analyzer_gemini_and_format():
                 api_key="dummy-gemini-key",
                 model="gemini-3.6-flash",
                 client=client,
-                date_label="06-12-2026",
+                date_label="11-12-2026",
             )
 
     pesan_ok, used_gemini = asyncio.run(_run_ok())
     assert used_gemini is True
-    assert "Rilis Model &amp; Tools Baru" in pesan_ok
-    assert "Info Plan / AI Gratis &amp; Murah" in pesan_ok
-    assert "Sorotan Tren AI" in pesan_ok
+    assert "DAILY VIRAL &amp; TRENDING RADAR" in pesan_ok
+    assert "Viral &amp; Ramai di Indonesia" in pesan_ok
+    assert "Tren Global &amp; Internet" in pesan_ok
+    assert "Isu Menarik / Teknologi &amp; Fenomena" in pesan_ok
     assert "Llama &lt;Next&gt; &amp; Tools Baru" in pesan_ok  # HTML escape aman!
-    assert 'href="https://example.com/gemini-free"' in pesan_ok
+    assert 'href="https://example.com/hujan-es"' in pesan_ok
     assert len(pesan_ok) <= TELEGRAM_MAX_LEN
 
     # Uji auto-fallback model jika model utama mengembalikan 404
@@ -876,7 +881,7 @@ def test_analyzer_gemini_and_format():
                 api_key="dummy-gemini-key",
                 model="gemini-2.5-flash",
                 client=client,
-                date_label="06-12-2026",
+                date_label="11-12-2026",
             )
 
     _, used_fb_model = asyncio.run(_run_model_fallback())
@@ -896,7 +901,7 @@ def test_analyzer_gemini_and_format():
                 api_key="dummy-gemini-key",
                 model="gemini-2.5-flash",
                 client=client,
-                date_label="06-12-2026",
+                date_label="11-12-2026",
             )
 
     pesan_404, used_404 = asyncio.run(_run_all_404())
@@ -906,20 +911,20 @@ def test_analyzer_gemini_and_format():
 
     # Uji fallback saat API key kosong
     pesan_fb, used_fb = asyncio.run(
-        summarize_digest(sample_items, api_key="", date_label="06-12-2026")
+        summarize_digest(sample_items, api_key="", date_label="11-12-2026")
     )
     assert used_fb is False
     assert "Mode ringkasan cepat tanpa Gemini" in pesan_fb
-    assert "https://example.com/gemini-free" in pesan_fb
+    assert "https://example.com/hujan-es" in pesan_fb
 
     # Uji URL berbahaya (javascript:) tidak dijadikan anchor href
     unsafe_msg = format_digest_message(
-        {"rilis": [{"judul": "Test", "ringkasan": "XSS", "sumber": "X", "url": "javascript:alert(1)"}], "deals": [], "tren": []},
-        date_label="06-12-2026",
+        {"viral_id": [{"judul": "Test", "ringkasan": "XSS", "sumber": "X", "url": "javascript:alert(1)"}], "tren_global": [], "isu_tekno": []},
+        date_label="11-12-2026",
     )
     assert "javascript:alert" not in unsafe_msg
 
-    print("[OK] Perangkum Gemini REST API, format HTML 3 kategori, escape aman, & fallback terverifikasi.")
+    print("[OK] Perangkum Gemini REST API, format HTML 3 kategori viral/tren, escape aman, & fallback terverifikasi.")
 
 def test_digest_scheduler_isolation():
     """Memverifikasi jadwal AI Digest jam 07:00 WIB, anti kirim ganda, & isolasi error scheduler"""
@@ -1011,58 +1016,62 @@ def test_digest_scheduler_isolation():
 
     print("[OK] Scheduler AI Digest (07:00 WIB, anti-duplikat, & isolasi error) terverifikasi.")
 
-def test_threads_post_parser():
-    """Memverifikasi parser & deduplikasi postingan Home Feed Threads lokal (tanpa perlu Playwright)"""
-    from threads_scraper import extract_threads_post_id, parse_threads_posts
+def test_google_trends_rss_parser():
+    """Memverifikasi parser Google Trends RSS (`ht:approx_traffic` & `ht:news_item`) serta filter noise"""
+    from scraper import _parse_traffic_score, parse_google_trends_rss
 
-    assert extract_threads_post_id("https://www.threads.net/@ai_dev/post/C9abc123_X") == "C9abc123_X"
-    assert extract_threads_post_id("/@builder/post/XYZ999") == "XYZ999"
-    assert extract_threads_post_id("https://www.threads.net/@builder") is None
+    assert _parse_traffic_score("1000+") == 1000
+    assert _parse_traffic_score("50K+") == 50000
+    assert _parse_traffic_score("2M+") == 2000000
+    assert _parse_traffic_score("200,000+") == 200000
+    assert _parse_traffic_score("") == 0
 
-    raw_posts = [
-        # Terlalu pendek (noise tombol/UI) -> harus diabaikan
-        {"username": "ui", "text": "Like Reply", "url": "/@ui/post/SHORT1"},
-        # URL relatif & username kosong -> harus dinormalisasi & diekstrak dari URL
-        {
-            "username": "",
-            "text": "Gemini 2.5 Flash gratisnya sekarang makin lega buat prototype bot.",
-            "url": "/@rakha_ai/post/POST001",
-            "timestamp": "2026-11-05T06:00:00Z",
-        },
-        # Duplikat post ID (domain threads.com vs threads.net) -> harus tersaring
-        {
-            "username": "rakha_ai",
-            "text": "Gemini 2.5 Flash gratisnya sekarang makin lega buat prototype bot.",
-            "url": "https://www.threads.com/@rakha_ai/post/POST001/",
-            "timestamp": "2026-11-05T06:00:00Z",
-        },
-        # Item kedua yang valid
-        {
-            "username": "opensource_id",
-            "text": "Model open-weight baru rilis dengan benchmark coding sangat kompetitif!",
-            "url": "https://www.threads.net/@opensource_id/post/POST002",
-            "timestamp": "2026-11-05T06:30:00Z",
-        },
-        # Item ketiga yang valid (untuk uji batas max_posts=2)
-        {
-            "username": "deals_ai",
-            "text": "Kredit API gratis $10 untuk developer baru minggu ini!",
-            "url": "https://www.threads.net/@deals_ai/post/POST003",
-            "timestamp": "2026-11-05T06:45:00Z",
-        },
-    ]
+    trends_xml = """<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+    <rss xmlns:atom="http://www.w3.org/2005/Atom" xmlns:ht="https://trends.google.com/trending/rss" version="2.0">
+      <channel>
+        <item>
+          <title>alwi farhan</title>
+          <ht:approx_traffic>1000+</ht:approx_traffic>
+          <link>https://trends.google.com/trending/rss?geo=ID</link>
+          <pubDate>Fri, 11 Dec 2026 05:20:00 -0800</pubDate>
+          <ht:news_item>
+            <ht:news_item_title>Tiga wakil Indonesia berburu tiket semifinal</ht:news_item_title>
+            <ht:news_item_url>https://bali.antaranews.com/berita/421431/semifinal</ht:news_item_url>
+            <ht:news_item_source>ANTARA News Bali</ht:news_item_source>
+          </ht:news_item>
+        </item>
+        <item>
+          <title>noise tanpa berita</title>
+          <ht:approx_traffic>500+</ht:approx_traffic>
+          <link>https://trends.google.com/trending/rss?geo=ID</link>
+        </item>
+        <item>
+          <title>gerhana matahari</title>
+          <ht:approx_traffic>200K+</ht:approx_traffic>
+          <link>https://trends.google.com/trending/rss?geo=ID</link>
+          <ht:news_item>
+            <ht:news_item_title>Fenomena Gerhana Disaksikan Warga</ht:news_item_title>
+            <ht:news_item_url>https://sains.example.com/gerhana</ht:news_item_url>
+            <ht:news_item_source>Kompas</ht:news_item_source>
+          </ht:news_item>
+        </item>
+      </channel>
+    </rss>"""
 
-    parsed = parse_threads_posts(raw_posts, max_posts=2)
-    assert len(parsed) == 2, f"Harusnya terpotong ke max_posts=2 setelah deduplikasi, dapat {len(parsed)}"
-    assert parsed[0]["id"] == "threads_home:POST001"
-    assert parsed[0]["source"] == "Threads Home (@rakha_ai)"
-    assert parsed[0]["url"] == "https://www.threads.com/@rakha_ai/post/POST001"
-    assert parsed[1]["id"] == "threads_home:POST002"
+    parsed = parse_google_trends_rss(trends_xml, geo="ID", source_name="Google Trends ID", limit=10)
+    assert len(parsed) == 2, f"Item tanpa news_item harus dilewati (expected 2, got {len(parsed)})"
+    assert parsed[0]["id"] == "gtrends:id:alwi-farhan"
+    assert parsed[0]["score"] == 1000
+    assert parsed[0]["url"] == "https://bali.antaranews.com/berita/421431/semifinal"
+    assert "alwi farhan (1000+)" in parsed[0]["title"]
+    assert "ANTARA News Bali" in parsed[0]["snippet"]
+    assert parsed[1]["id"] == "gtrends:id:gerhana-matahari"
+    assert parsed[1]["score"] == 200000
 
-    print("[OK] Parser & deduplikasi postingan Threads lokal terverifikasi.")
+    print("[OK] Parser Google Trends RSS (`approx_traffic`, `news_item`, & filter noise) terverifikasi.")
 
 def test_local_digest_schedule_and_send():
-    """Memverifikasi jadwal catch-up lokal, kirim HTTP Telegram tanpa 409 Conflict, & isolasi error Threads"""
+    """Memverifikasi jadwal catch-up lokal, kirim HTTP Telegram tanpa 409 Conflict, & isolasi error"""
     import asyncio
     import json
     from datetime import datetime
@@ -1071,7 +1080,6 @@ def test_local_digest_schedule_and_send():
     from local_digest import run_local_digest, send_telegram_html, should_run_daily_digest
     from scraper import collect_all_sources
     from storage import load_digest_state
-    from threads_scraper import ThreadsAuthError
 
     backup = None
     if os.path.exists(DIGEST_STATE_FILE):
@@ -1081,7 +1089,7 @@ def test_local_digest_schedule_and_send():
 
     try:
         # 1. Uji logika catch-up jadwal harian
-        empty_state = {"seen_ids": [], "topics": ["Gemini"], "last_sent_date": None}
+        empty_state = {"seen_ids": [], "topics": ["viral"], "last_sent_date": None}
         before_target = datetime(2026, 11, 6, (AI_DIGEST_HOUR - 1) % 24, 59, tzinfo=WIB)
         exact_target = datetime(2026, 11, 6, AI_DIGEST_HOUR, AI_DIGEST_MINUTE, tzinfo=WIB)
         catchup_time = datetime(2026, 11, 6, 10, 30, tzinfo=WIB)
@@ -1091,7 +1099,7 @@ def test_local_digest_schedule_and_send():
         assert should_run_daily_digest(exact_target, empty_state) is True
         assert should_run_daily_digest(catchup_time, empty_state) is True
 
-        already_sent_state = {"seen_ids": [], "topics": ["Gemini"], "last_sent_date": "2026-11-06"}
+        already_sent_state = {"seen_ids": [], "topics": ["viral"], "last_sent_date": "2026-11-06"}
         assert should_run_daily_digest(catchup_time, already_sent_state) is False
         assert should_run_daily_digest(next_day, already_sent_state) is True
 
@@ -1103,21 +1111,21 @@ def test_local_digest_schedule_and_send():
             captured_requests.append({"url": str(request.url), "body": body})
             return httpx.Response(200, text=json.dumps({"ok": True, "result": {"message_id": 1}}))
 
-        async def _fake_collector(topics=None, include_local_threads=False):
+        async def _fake_collector(topics=None):
             return (
                 [
                     {
-                        "id": "threads_home:ABC1",
-                        "source": "Threads Home (@rakha)",
-                        "title": "Info Promo Gemini API",
-                        "url": "https://www.threads.net/@rakha/post/ABC1",
+                        "id": "gtrends:id:topik-viral",
+                        "source": "Google Trends ID",
+                        "title": "Topik Viral Hari Ini",
+                        "url": "https://news.example.com/topik-viral",
                     }
                 ],
                 [],
             )
 
         async def _fake_summarizer(items, date_label=None):
-            return (f"<b>Local Digest {date_label}</b>", True)
+            return (f"<b>Trending Radar {date_label}</b>", True)
 
         async def _mock_sender(token, chat_id, text):
             transport = httpx.MockTransport(mock_tg_handler)
@@ -1127,7 +1135,6 @@ def test_local_digest_schedule_and_send():
         res = asyncio.run(
             run_local_digest(
                 force=False,
-                include_threads=True,
                 now=catchup_time,
                 token="123456:DUMMY_TOKEN",
                 collector=_fake_collector,
@@ -1143,7 +1150,7 @@ def test_local_digest_schedule_and_send():
 
         state = load_digest_state()
         assert state["last_sent_date"] == "2026-11-06"
-        assert "threads_home:ABC1" in state["seen_ids"]
+        assert "gtrends:id:topik-viral" in state["seen_ids"]
 
         # Panggilan ulang di hari sama (tanpa force) harus skip
         res_skip = asyncio.run(
@@ -1158,33 +1165,30 @@ def test_local_digest_schedule_and_send():
         )
         assert res_skip["ran"] is False and res_skip["sent"] is False
 
-        # 3. Uji isolasi error di collect_all_sources saat fetcher Threads lokal gagal
-        def mock_net_ok(request: httpx.Request) -> httpx.Response:
+        # 3. Uji isolasi error di collect_all_sources saat sebagian sumber gagal
+        def mock_net_partial(request: httpx.Request) -> httpx.Response:
             url = str(request.url)
+            if "trends.google.com" in url:
+                return httpx.Response(503, text="Trends Down")
             if "hn.algolia.com" in url:
                 return httpx.Response(200, text=json.dumps({
-                    "hits": [{"objectID": "555", "title": "AI Story", "url": "https://hn.example.com/555", "points": 99}]
+                    "hits": [{"objectID": "555", "title": "Front Page Story", "url": "https://hn.example.com/555", "points": 99}]
                 }))
             if "news.google.com" in url:
                 return httpx.Response(200, text='<?xml version="1.0"?><rss version="2.0"><channel></channel></rss>')
             return httpx.Response(404, text="Not Found")
 
-        async def _failing_threads():
-            raise ThreadsAuthError("Sesi login Threads kedaluwarsa")
-
         async def _run_isolated():
-            transport = httpx.MockTransport(mock_net_ok)
+            transport = httpx.MockTransport(mock_net_partial)
             async with httpx.AsyncClient(transport=transport) as client:
                 return await collect_all_sources(
-                    topics=["Gemini"],
+                    topics=["viral"],
                     client=client,
                     subreddits=(),
-                    include_local_threads=True,
-                    local_threads_fetcher=_failing_threads,
                 )
 
         items_iso, errs_iso = asyncio.run(_run_isolated())
-        assert any("Threads Home (Lokal)" in e for e in errs_iso)
+        assert any("Google Trends ID" in e for e in errs_iso)
         assert any(i["id"] == "hn:555" for i in items_iso)
     finally:
         if backup is not None:
@@ -1251,7 +1255,7 @@ def test_hybrid_launcher_failover():
     async def _fake_health(_url):
         return railway_state["up"]
 
-    async def _fake_digest(force=False, include_threads=True):
+    async def _fake_digest(force=False):
         if digest_fail["flag"]:
             raise RuntimeError("Simulasi error digest")
         return {"ran": False, "sent": False, "items_count": 0, "reason": "ok"}
@@ -1313,7 +1317,7 @@ if __name__ == "__main__":
     test_scraper_multi_source()
     test_analyzer_gemini_and_format()
     test_digest_scheduler_isolation()
-    test_threads_post_parser()
+    test_google_trends_rss_parser()
     test_local_digest_schedule_and_send()
     test_hybrid_launcher_failover()
     print("[OK] Seluruh self-check pengujian berhasil!")

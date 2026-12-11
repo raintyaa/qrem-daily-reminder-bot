@@ -1,7 +1,6 @@
 import asyncio
 import html
 import re
-import time
 import xml.etree.ElementTree as ET
 from urllib.parse import quote_plus, urlparse, urlunparse
 
@@ -10,7 +9,7 @@ import httpx
 from config import APIFY_API_TOKEN, ENABLE_REDDIT_SCRAPER
 
 HTTP_TIMEOUT = 12.0
-USER_AGENT = "QremAIDigestBot/1.0 (+https://github.com/raintyaa/qrem-daily-reminder-bot)"
+USER_AGENT = "QremTrendingRadarBot/1.0 (+https://github.com/raintyaa/qrem-daily-reminder-bot)"
 DEFAULT_REDDIT_SUBS = ("LocalLLaMA", "ClaudeAI", "ChatGPTCoding", "artificial")
 
 _HTML_TAG_RE = re.compile(r"<[^>]+>")
@@ -142,11 +141,165 @@ def parse_rss_xml(xml_text: str, source_name: str, limit: int = 12) -> list:
     return items
 
 
-async def fetch_google_news_id(client: httpx.AsyncClient, topics: list, limit: int = 12) -> list:
-    """Mengambil berita AI berbahasa Indonesia via Google News Search RSS"""
-    keywords = [t for t in topics if t and not t.startswith("@")][:8]
+def _parse_traffic_score(raw: str) -> int:
+    """Mengubah teks volume pencarian Google Trends (mis. '50K+', '2M+', '1,000+') menjadi angka"""
+    text = str(raw or "").strip().upper().replace(",", "").replace("+", "").strip()
+    if not text:
+        return 0
+    multiplier = 1
+    if text.endswith("K"):
+        multiplier = 1_000
+        text = text[:-1].strip()
+    elif text.endswith("M"):
+        multiplier = 1_000_000
+        text = text[:-1].strip()
+    try:
+        return int(float(text) * multiplier)
+    except ValueError:
+        return 0
+
+
+def _child_by_local_name(parent: ET.Element, local_name: str) -> ET.Element | None:
+    """Mencari anak XML pertama berdasarkan local name (mengabaikan prefix namespace)"""
+    suffix = f"}}{local_name}"
+    for child in parent:
+        if child.tag == local_name or child.tag.endswith(suffix):
+            return child
+    return None
+
+
+def _children_by_local_name(parent: ET.Element, local_name: str) -> list:
+    """Mengembalikan semua anak XML yang cocok dengan local name"""
+    suffix = f"}}{local_name}"
+    return [c for c in parent if c.tag == local_name or c.tag.endswith(suffix)]
+
+
+def parse_google_trends_rss(
+    xml_text: str,
+    geo: str = "ID",
+    source_name: str = "Google Trends ID",
+    limit: int = 12,
+) -> list:
+    """
+    Mem-parsing RSS Google Trends harian beserta berita pemicunya (`ht:news_item`).
+    Item tanpa konteks `news_item` valid otomatis dilewati untuk menyaring noise acak.
+    """
+    items = []
+    if not xml_text:
+        return items
+    try:
+        root = ET.fromstring(xml_text)
+    except ET.ParseError:
+        return items
+
+    for node in root.findall(".//item"):
+        if len(items) >= limit:
+            break
+        query = clean_html_text(node.findtext("title") or "", max_len=100)
+        if not query:
+            continue
+
+        traffic_el = _child_by_local_name(node, "approx_traffic")
+        traffic_raw = (traffic_el.text or "").strip() if traffic_el is not None else ""
+        pub = (node.findtext("pubDate") or "").strip()
+
+        valid_news = []
+        for ni in _children_by_local_name(node, "news_item"):
+            t_el = _child_by_local_name(ni, "news_item_title")
+            u_el = _child_by_local_name(ni, "news_item_url")
+            s_el = _child_by_local_name(ni, "news_item_source")
+            snip_el = _child_by_local_name(ni, "news_item_snippet")
+
+            n_title = clean_html_text(t_el.text if t_el is not None else "", max_len=160)
+            n_url = (u_el.text or "").strip() if u_el is not None else ""
+            n_src = clean_html_text(s_el.text if s_el is not None else "", max_len=60)
+            n_snip = clean_html_text(snip_el.text if snip_el is not None else "", max_len=140)
+            if n_title and n_url:
+                valid_news.append({
+                    "title": n_title,
+                    "url": n_url,
+                    "source": n_src,
+                    "snippet": n_snip,
+                })
+
+        if not valid_news:
+            continue
+
+        first_news = valid_news[0]
+        title = (
+            f"{query} ({traffic_raw}) — {first_news['title']}"
+            if traffic_raw
+            else f"{query} — {first_news['title']}"
+        )
+
+        snippet_parts = []
+        for entry in valid_news[:2]:
+            label = f"{entry['title']} ({entry['source']})" if entry["source"] else entry["title"]
+            if entry["snippet"]:
+                label = f"{label}: {entry['snippet']}"
+            snippet_parts.append(label)
+
+        slug = re.sub(r"\s+", "-", re.sub(r"[^a-z0-9\s]", " ", query.lower()).strip())
+        item_id = f"gtrends:{geo.lower()}:{slug}" if slug else None
+
+        item = normalize_item(
+            source=source_name,
+            title=title,
+            url=first_news["url"],
+            snippet=" | ".join(snippet_parts),
+            published=pub,
+            score=_parse_traffic_score(traffic_raw),
+            item_id=item_id,
+        )
+        if item:
+            items.append(item)
+
+    return items
+
+
+async def fetch_google_trends_rss(
+    client: httpx.AsyncClient,
+    geo: str = "ID",
+    limit: int = 12,
+) -> list:
+    """Mengambil lonjakan pencarian Google Trends harian untuk wilayah tertentu (ID / US)"""
+    geo_clean = (geo or "ID").strip().upper()
+    source_name = "Google Trends ID" if geo_clean == "ID" else f"Google Trends {geo_clean}"
+    url = f"https://trends.google.com/trending/rss?geo={quote_plus(geo_clean)}"
+    resp = await client.get(url)
+    resp.raise_for_status()
+    return parse_google_trends_rss(resp.text, geo=geo_clean, source_name=source_name, limit=limit)
+
+
+async def fetch_google_news_top_id(client: httpx.AsyncClient, limit: int = 12) -> list:
+    """Mengambil berita utama (Top Stories) Indonesia via Google News RSS"""
+    url = "https://news.google.com/rss?hl=id&gl=ID&ceid=ID:id"
+    resp = await client.get(url)
+    resp.raise_for_status()
+    return parse_rss_xml(resp.text, source_name="Google News Top ID", limit=limit)
+
+
+async def fetch_google_news_viral_id(client: httpx.AsyncClient, limit: int = 10) -> list:
+    """Mengambil berita yang sedang viral, trending, dan ramai dibicarakan di Indonesia"""
+    query = '(viral OR trending OR "ramai dibicarakan" OR heboh) when:2d'
+    url = (
+        "https://news.google.com/rss/search"
+        f"?q={quote_plus(query)}&hl=id&gl=ID&ceid=ID:id"
+    )
+    resp = await client.get(url)
+    resp.raise_for_status()
+    return parse_rss_xml(resp.text, source_name="Google News Viral ID", limit=limit)
+
+
+async def fetch_custom_topics_rss(
+    client: httpx.AsyncClient,
+    topics: list,
+    limit: int = 8,
+) -> list:
+    """Mengambil berita terbaru untuk kata kunci topik pantauan pengguna via Google News RSS"""
+    keywords = [t for t in (topics or []) if isinstance(t, str) and t.strip() and not t.strip().startswith("@")][:8]
     if not keywords:
-        keywords = ["AI gratis", "model AI baru", "promo AI", "Claude", "Gemini"]
+        return []
 
     query_expr = " OR ".join(f'"{k}"' if " " in k else k for k in keywords)
     full_query = f"({query_expr}) when:2d"
@@ -156,24 +309,7 @@ async def fetch_google_news_id(client: httpx.AsyncClient, topics: list, limit: i
     )
     resp = await client.get(url)
     resp.raise_for_status()
-    return parse_rss_xml(resp.text, source_name="Google News ID", limit=limit)
-
-
-async def fetch_threads_rss(client: httpx.AsyncClient, topics: list, limit: int = 8) -> list:
-    """Mengambil postingan publik Threads yang terindeks melalui Google News RSS"""
-    keywords = [t for t in topics if t and not t.startswith("@")][:6]
-    if not keywords:
-        keywords = ["AI", "Claude", "Gemini", "LLM", "promo AI", "AI gratis"]
-
-    kw_expr = " OR ".join(f'"{k}"' if " " in k else k for k in keywords)
-    full_query = f"(site:threads.net OR site:threads.com) ({kw_expr}) when:3d"
-    url = (
-        "https://news.google.com/rss/search"
-        f"?q={quote_plus(full_query)}&hl=id&gl=ID&ceid=ID:id"
-    )
-    resp = await client.get(url)
-    resp.raise_for_status()
-    return parse_rss_xml(resp.text, source_name="Threads", limit=limit)
+    return parse_rss_xml(resp.text, source_name="Topik Pantauan", limit=limit)
 
 
 async def fetch_apify_threads(client: httpx.AsyncClient, topics: list, limit: int = 6) -> list:
@@ -276,43 +412,9 @@ async def fetch_reddit_feeds(
     return items, errors
 
 
-async def fetch_google_news_global_ai(client: httpx.AsyncClient, limit: int = 10) -> list:
-    """Mengambil berita rilis AI, open-source, dan promo API global via Google News Search RSS"""
-    query = '(LLM OR Gemini OR Claude OR OpenAI OR DeepSeek OR "free AI API") when:2d'
-    url = (
-        "https://news.google.com/rss/search"
-        f"?q={quote_plus(query)}&hl=en-US&gl=US&ceid=US:en"
-    )
-    resp = await client.get(url)
-    resp.raise_for_status()
-    return parse_rss_xml(resp.text, source_name="Google News Global AI", limit=limit)
-
-
-async def fetch_huggingface_blog(client: httpx.AsyncClient, limit: int = 8) -> list:
-    """Mengambil artikel rilis model & tools open-source terbaru dari Hugging Face Blog RSS"""
-    url = "https://huggingface.co/blog/feed.xml"
-    resp = await client.get(url)
-    resp.raise_for_status()
-    return parse_rss_xml(resp.text, source_name="Hugging Face Blog", limit=limit)
-
-
-async def fetch_techcrunch_ai(client: httpx.AsyncClient, limit: int = 8) -> list:
-    """Mengambil berita tren & produk AI terbaru dari TechCrunch AI RSS"""
-    url = "https://techcrunch.com/category/artificial-intelligence/feed/"
-    resp = await client.get(url)
-    resp.raise_for_status()
-    return parse_rss_xml(resp.text, source_name="TechCrunch AI", limit=limit)
-
-
-async def fetch_hackernews_stories(client: httpx.AsyncClient, limit: int = 12) -> list:
-    """Mengambil cerita AI/LLM populer 48 jam terakhir melalui Algolia HN API publik"""
-    since_ts = int(time.time()) - 48 * 3600
-    url = (
-        "https://hn.algolia.com/api/v1/search_by_date"
-        f"?query=AI+OR+LLM+OR+Gemini+OR+Claude+OR+OpenAI+OR+DeepSeek"
-        f"&tags=story&numericFilters=points>20,created_at_i>{since_ts}"
-        f"&hitsPerPage={limit}"
-    )
+async def fetch_hackernews_stories(client: httpx.AsyncClient, limit: int = 10) -> list:
+    """Mengambil cerita populer front page Hacker News melalui Algolia HN API publik"""
+    url = f"https://hn.algolia.com/api/v1/search?tags=front_page&hitsPerPage={limit}"
     resp = await client.get(url)
     resp.raise_for_status()
     payload = resp.json()
@@ -340,47 +442,35 @@ async def collect_all_sources(
     topics: list | None = None,
     client: httpx.AsyncClient | None = None,
     subreddits: tuple | None = None,
-    include_local_threads: bool = False,
-    local_threads_fetcher=None,
 ) -> tuple:
     """
-    Menarik data dari seluruh sumber secara paralel dengan isolasi error per sumber.
-    Jika satu sumber gagal/timeout, sumber lainnya tetap berjalan normal.
+    Menarik data topik viral & trending dari seluruh sumber publik secara paralel
+    dengan isolasi error per sumber.
     """
-    active_topics = list(topics) if topics else ["AI gratis", "model AI baru", "promo AI", "Claude", "Gemini"]
+    active_topics = list(topics) if topics is not None else ["viral", "trending", "fenomena", "teknologi", "AI"]
     active_subs = subreddits if subreddits is not None else (DEFAULT_REDDIT_SUBS if ENABLE_REDDIT_SCRAPER else ())
     owns_client = client is None
     http_client = client if client is not None else build_http_client()
 
-    async def _fetch_local_threads() -> list:
-        if not include_local_threads:
-            return []
-        if local_threads_fetcher is not None:
-            return await local_threads_fetcher()
-        from threads_scraper import scrape_threads_home_feed
-        return await scrape_threads_home_feed()
-
     try:
         (
-            gnews_id_res,
-            gnews_global_res,
-            threads_res,
+            trends_id_res,
+            trends_us_res,
+            gnews_top_res,
+            gnews_viral_res,
+            custom_topics_res,
             apify_res,
-            hf_res,
-            tc_res,
             reddit_res,
             hn_res,
-            local_threads_res,
         ) = await asyncio.gather(
-            fetch_google_news_id(http_client, active_topics),
-            fetch_google_news_global_ai(http_client),
-            fetch_threads_rss(http_client, active_topics),
+            fetch_google_trends_rss(http_client, geo="ID", limit=12),
+            fetch_google_trends_rss(http_client, geo="US", limit=8),
+            fetch_google_news_top_id(http_client, limit=12),
+            fetch_google_news_viral_id(http_client, limit=10),
+            fetch_custom_topics_rss(http_client, active_topics, limit=8),
             fetch_apify_threads(http_client, active_topics),
-            fetch_huggingface_blog(http_client),
-            fetch_techcrunch_ai(http_client),
             fetch_reddit_feeds(http_client, subreddits=active_subs),
-            fetch_hackernews_stories(http_client),
-            _fetch_local_threads(),
+            fetch_hackernews_stories(http_client, limit=10),
             return_exceptions=True,
         )
     finally:
@@ -391,14 +481,13 @@ async def collect_all_sources(
     errors = []
 
     for label, result in (
-        ("Google News ID", gnews_id_res),
-        ("Google News Global AI", gnews_global_res),
-        ("Threads RSS", threads_res),
+        ("Google Trends ID", trends_id_res),
+        ("Google Trends US", trends_us_res),
+        ("Google News Top ID", gnews_top_res),
+        ("Google News Viral ID", gnews_viral_res),
+        ("Topik Pantauan", custom_topics_res),
         ("Threads Apify", apify_res),
-        ("Hugging Face Blog", hf_res),
-        ("TechCrunch AI", tc_res),
         ("Hacker News", hn_res),
-        ("Threads Home (Lokal)", local_threads_res),
     ):
         if isinstance(result, Exception):
             errors.append(f"{label}: {result}")

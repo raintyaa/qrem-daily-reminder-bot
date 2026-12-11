@@ -55,7 +55,7 @@ Register-ScheduledTask `
     -Action $Action `
     -Trigger $Trigger `
     -Settings $Settings `
-    -Description "Menjalankan Qrem Hybrid Worker (AI Digest + Home Feed Threads + Failover Railway) otomatis saat laptop menyala." `
+    -Description "Menjalankan Qrem Hybrid Worker (Daily Viral & Trending Radar + Failover Railway) otomatis saat laptop menyala." `
     -Force | Out-Null
 
 Write-Host "[OK] Scheduled Task '$TaskName' berhasil dipasang!" -ForegroundColor Green

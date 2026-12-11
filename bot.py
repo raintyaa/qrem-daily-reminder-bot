@@ -82,7 +82,7 @@ from handlers import (
     tambahagenda_command,
     agenda_command,
     hapusagenda_command,
-    aidigest_command,
+    trending_command,
     pantau_command,
     listpantau_command,
     hapuspantau_command,
@@ -131,8 +131,8 @@ def build_app(token: str):
     app.add_handler(CommandHandler("agenda", agenda_command))
     app.add_handler(CommandHandler("hapusagenda", hapusagenda_command))
 
-    # AI News & Deals Digest
-    app.add_handler(CommandHandler("aidigest", aidigest_command))
+    # Daily Viral & Trending Radar (alias: /aidigest)
+    app.add_handler(CommandHandler(["trending", "aidigest"], trending_command))
     app.add_handler(CommandHandler("pantau", pantau_command))
     app.add_handler(CommandHandler("listpantau", listpantau_command))
     app.add_handler(CommandHandler("hapuspantau", hapuspantau_command))

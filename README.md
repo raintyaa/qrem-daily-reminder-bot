@@ -21,7 +21,7 @@
 * ⏰ **Rutinitas Kustom & Fitur Coret (`/beresrutinitas`)**: Alarm pengingat kegiatan rutin harian maupun hari spesifik (misal: salat Jumat atau olahraga akhir pekan) dengan dukungan CRUD penuh via chat (`/tambahrutinitas`, `/hapusrutinitas`) dan fitur centang/coret yang **otomatis di-reset setiap pergantian hari (00:00 WIB)**.
 * 📅 **Agenda Kegiatan Khusus & Event Tracker**: Pencatatan acara bertanggal khusus (rapat ormawa, kerja kelompok, webinar) dengan pengingat otomatis pada jam 05:00 pagi di Hari H acara.
 * 📌 **To-Do Spontan (Non-Kuliah)**: Pencatatan cepat untuk urusan pribadi/spontan (`/todo`, `/edittodo`, `/listtodo`, `/berestodo`).
-* 🤖 **AI News & Deals Digest (Pukul 07:00 WIB)**: Pengumpul berita AI ringan multi-sumber (Google News ID, Threads RSS, Reddit `r/LocalLLaMA`/`r/ClaudeAI`/`r/ChatGPTCoding`/`r/artificial`, & Hacker News) yang dirangkum via **Gemini API** ke 3 kategori (**Rilis Model & Tools Baru**, **Info Plan / AI Gratis & Murah**, **Sorotan Tren AI**) dalam background task terisolasi penuh.
+* 🔥 **Daily Viral & Trending Radar (Pukul 07:00 WIB)**: Pengumpul topik viral & tren harian ringan tanpa login/CAPTCHA (**Google Trends ID & Global RSS**, **Google News Top Stories & Viral ID**, **Hacker News Front Page**, & topik pantauan `/pantau`) yang dirangkum via **Gemini API** ke 3 kategori (**Viral & Ramai di Indonesia**, **Tren Global & Internet**, **Isu Menarik / Teknologi & Fenomena**) dalam background task terisolasi penuh.
 
 ---
 
@@ -51,10 +51,10 @@ Bot **Qrem** dilengkapi dengan 23 perintah handler interaktif:
 | `/tambahagenda [Acara] \| [Tanggal/Hari] \| [Info]` | Menambah agenda kegiatan khusus baru (mendukung teks bulan, angka, & hari fleksibel) |
 | `/agenda` | Menampilkan daftar seluruh agenda mendatang |
 | `/hapusagenda [ID 1] [ID 2] ...` | Menghapus satu atau beberapa agenda yang telah terlaksana |
-| `/aidigest [fresh (opsional)]` | Mengambil & merangkum berita/promo AI terbaru via Gemini API secara instan |
-| `/pantau [Topik]` | Menambahkan topik pantauan baru untuk AI News & Deals Digest |
-| `/listpantau` | Menampilkan daftar topik pantauan aktif, sumber data, dan jadwal digest |
-| `/hapuspantau [Nomor/Nama]` | Menghapus topik pantauan dari daftar AI Digest |
+| `/trending [fresh (opsional)]` | Mengambil & merangkum topik viral hari ini via Gemini API (alias: `/aidigest`) |
+| `/pantau [Topik]` | Menambahkan kata kunci topik pantauan baru untuk Daily Viral & Trending Radar |
+| `/listpantau` | Menampilkan daftar topik pantauan aktif, sumber data, dan jadwal radar tren |
+| `/hapuspantau [Nomor/Nama]` | Menghapus topik pantauan dari daftar Trending Radar |
 | `/cekpengingat` | Menampilkan pesan briefing harian secara instan kapan saja |
 
 ---
@@ -70,10 +70,9 @@ Daily Reminder Bot/
 ├── bot.py                # Entry point utama; mendaftarkan semua handler & menjalankan scheduler
 ├── config.py             # Zona waktu WIB, konstanta hari, env Gemini, & path file JSON
 ├── storage.py            # Logika baca/tulis JSON (jadwal, tugas, todo, agenda, subscriber, digest state)
-├── scraper.py            # Multi-source collector ringan (Google News ID, Threads, Reddit, HN Algolia)
-├── threads_scraper.py    # Scraper lokal Home Feed Threads via Playwright persistent profile
-├── analyzer.py           # Perangkum berita AI berbasis Gemini REST API & formatter HTML Telegram
-├── local_digest.py       # Runner lokal AI Digest (catch-up 07:00 WIB & kirim HTTP Telegram)
+├── scraper.py            # Multi-source collector ringan (Google Trends ID/US, Google News Viral, HN, Topik Pantauan)
+├── analyzer.py           # Perangkum topik viral berbasis Gemini REST API & formatter HTML Telegram
+├── local_digest.py       # Runner lokal Trending Radar (catch-up 07:00 WIB & kirim HTTP Telegram)
 ├── local_launcher.py     # Worker hybrid & auto-failover Railway -> bot.py lokal saat Railway mati
 ├── utils.py              # Fungsi pembantu (validasi jam, format tanggal, daily briefing)
 ├── scheduler.py          # Background loop (pengingat kuliah/tugas + ai_digest_loop terpisah jam 07:00 WIB)
@@ -85,13 +84,12 @@ Daily Reminder Bot/
 │   ├── tugas.py          # /tambahtugas, /edittugas, /listtugas, /selesai
 │   ├── todo.py           # /todo, /edittodo, /listtodo, /berestodo
 │   ├── agenda.py         # /tambahagenda, /agenda, /hapusagenda
-│   └── digest.py         # /aidigest, /pantau, /listpantau, /hapuspantau
+│   └── digest.py         # /trending (/aidigest), /pantau, /listpantau, /hapuspantau
 ├── scripts/
 │   └── setup_windows_task.ps1 # Installer Windows Task Scheduler (autostart saat laptop menyala)
 ├── jadwal.json           # Data jadwal kuliah & rutinitas harian
 ├── keep_alive.sh         # Script auto-restart utilitas
 ├── requirements.txt      # Daftar pustaka dependency Python (ringan untuk Railway)
-├── requirements-local.txt # Dependency tambahan khusus laptop lokal (Playwright Threads)
 ├── test_bot.py           # Suite pengujian otomatis (19 test suite)
 └── Documentation/        # Dokumentasi tangkapan layar pengujian & notifikasi
 ```
@@ -103,7 +101,7 @@ Daily Reminder Bot/
 ### 1. Prasyarat
 * Python 3.10 atau versi yang lebih baru.
 * Token Bot Telegram dari `@BotFather`.
-* API Key Gemini dari Google AI Studio (`GEMINI_API_KEY`) untuk fitur AI News & Deals Digest.
+* API Key Gemini dari Google AI Studio (`GEMINI_API_KEY`) untuk fitur Daily Viral & Trending Radar.
 
 ### 2. Instalasi
 ```bash
@@ -139,27 +137,21 @@ python bot.py
 
 ---
 
-## 💻 Mode Hybrid (Scraping Threads Lokal + Auto-Failover Railway)
+## 💻 Mode Hybrid (Worker Lokal + Auto-Failover Railway)
 
-Mode ini memungkinkan **scraping Home Feed Threads** berjalan aman dari IP laptop lokal saat laptop menyala, sekaligus menjadi **cadangan otomatis (*auto-failover*)** untuk Daily Reminder apabila server Railway sedang tidak aktif:
+Mode ini menjadi **cadangan otomatis (*auto-failover*)** untuk Daily Reminder apabila server Railway sedang tidak aktif, sekaligus menjalankan **Daily Viral & Trending Radar** secara *catch-up* saat laptop menyala (tanpa perlu browser Playwright):
 
-1. **Pasang dependency lokal** (Playwright tidak dimasukkan ke `requirements.txt` agar container Railway tetap ringan):
-   ```bash
-   pip install -r requirements-local.txt
-   playwright install chromium
-   # Atau isi THREADS_BROWSER_CHANNEL=msedge di .env untuk memakai Edge bawaan Windows
-   ```
-2. **Login Threads sekali saja** (sesi tersimpan aman di folder lokal `.threads_profile/` yang di-gitignore):
-   ```bash
-   python threads_scraper.py --login
-   ```
-3. **Jalankan Worker Hybrid di laptop:**
+1. **Jalankan Worker Hybrid di laptop:**
    ```bash
    python local_launcher.py
    ```
-   * Jika `RAILWAY_HEALTH_URL` kosong atau tidak merespons (`down`), `local_launcher.py` otomatis menyalakan `bot.py` lokal sebagai cadangan Daily Reminder.
-   * Begitu Railway kembali aktif (`200 OK`), bot lokal otomatis dimatikan agar tidak terjadi bentrok `409 Conflict` di Telegram, sementara AI Digest (+ Home Feed Threads) tetap dikirim sekali per hari (catch-up setelah jam `07:00 WIB`).
-4. **Opsional — Autostart otomatis saat Windows login:**
+   * Jika `RAILWAY_HEALTH_URL` kosong atau tidak merespons (`down`), `local_launcher.py` otomatis menyalakan `bot.py` lokal sebagai cadangan Daily Reminder & seluruh command Telegram.
+   * Begitu Railway kembali aktif (`200 OK`), bot lokal otomatis dimatikan agar tidak terjadi bentrok `409 Conflict` di Telegram, sementara Trending Radar tetap dikirim sekali per hari (catch-up setelah jam `07:00 WIB`).
+2. **Uji kirim Trending Radar secara instan (manual):**
+   ```bash
+   python local_digest.py --force
+   ```
+3. **Opsional — Autostart otomatis saat Windows login:**
    ```powershell
    powershell -ExecutionPolicy Bypass -File scripts\setup_windows_task.ps1
    ```

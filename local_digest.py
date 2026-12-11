@@ -1,6 +1,5 @@
 import argparse
 import asyncio
-import inspect
 from datetime import datetime
 
 import httpx
@@ -15,7 +14,6 @@ from storage import (
     mark_digest_items_seen,
     save_digest_state,
 )
-from threads_scraper import has_saved_threads_profile
 
 TELEGRAM_API_BASE = "https://api.telegram.org"
 TELEGRAM_HTTP_TIMEOUT = 15.0
@@ -74,7 +72,6 @@ async def send_telegram_html(
 
 async def run_local_digest(
     force: bool = False,
-    include_threads: bool = True,
     now: datetime | None = None,
     token: str | None = None,
     collector=None,
@@ -82,7 +79,7 @@ async def run_local_digest(
     sender=None,
 ) -> dict:
     """
-    Menjalankan pengumpulan berita AI (termasuk Home Feed Threads lokal bila profil tersedia),
+    Menjalankan pengumpulan topik viral & tren harian secara lokal (catch-up),
     merangkum via Gemini API, dan mengirim langsung ke Telegram subscriber.
     """
     current_now = now if now is not None else get_now_wib()
@@ -99,7 +96,7 @@ async def run_local_digest(
 
     active_token = str(token if token is not None else (TOKEN or "")).strip()
     if not active_token or active_token == "your_telegram_bot_token_here":
-        print("[Local Digest] TELEGRAM_BOT_TOKEN belum dikonfigurasi, skip pengiriman.")
+        print("[Local Radar] TELEGRAM_BOT_TOKEN belum dikonfigurasi, skip pengiriman.")
         return {
             "ran": True,
             "sent": False,
@@ -117,29 +114,11 @@ async def run_local_digest(
         }
 
     topics = state.get("topics") or []
-    use_local_threads = False
-    if include_threads:
-        if collector is not None:
-            use_local_threads = True
-        elif has_saved_threads_profile():
-            use_local_threads = True
-        else:
-            print("[Local Digest] Tips: profil Threads lokal belum ada. Jalankan `python threads_scraper.py --login` untuk aktifkan Home Feed Threads.")
-
-    if collector is None:
-        items, errors = await collect_all_sources(
-            topics=topics,
-            include_local_threads=use_local_threads,
-        )
-    else:
-        sig = inspect.signature(collector)
-        if "include_local_threads" in sig.parameters:
-            items, errors = await collector(topics=topics, include_local_threads=use_local_threads)
-        else:
-            items, errors = await collector(topics=topics)
+    collect_fn = collector if collector is not None else collect_all_sources
+    items, errors = await collect_fn(topics=topics)
 
     if errors:
-        print(f"[Local Digest] Sebagian sumber gagal ({len(errors)}): {errors}")
+        print(f"[Local Radar] Sebagian sumber gagal ({len(errors)}): {errors}")
 
     target_items = filter_unseen_items(items, state)
     if not target_items:
@@ -167,9 +146,9 @@ async def run_local_digest(
             ok = await send_fn(active_token, chat_id, pesan_html)
             if ok:
                 sent_any = True
-                print(f"[Local Digest] ✅ AI Digest {date_label} terkirim ke {chat_id}")
+                print(f"[Local Radar] ✅ Trending Radar {date_label} terkirim ke {chat_id}")
         except Exception as e:
-            print(f"[Local Digest] ❌ Gagal kirim ke {chat_id}: {e}")
+            print(f"[Local Radar] ❌ Gagal kirim ke {chat_id}: {e}")
 
     if sent_any:
         seen_keys = []
@@ -196,16 +175,13 @@ async def run_local_digest(
 
 def _main() -> None:
     parser = argparse.ArgumentParser(
-        description="Runner lokal AI News & Deals Digest (+ Home Feed Threads)."
+        description="Runner lokal Daily Viral & Trending Radar (catch-up setelah 07:00 WIB)."
     )
     parser.add_argument("--force", action="store_true", help="Kirim ulang meskipun di luar jam/sudah terkirim hari ini.")
-    parser.add_argument("--no-threads", action="store_true", help="Lewati scraping Home Feed Threads lokal.")
     args = parser.parse_args()
 
-    result = asyncio.run(
-        run_local_digest(force=args.force, include_threads=not args.no_threads)
-    )
-    print(f"[Local Digest] Selesai: {result}")
+    result = asyncio.run(run_local_digest(force=args.force))
+    print(f"[Local Radar] Selesai: {result}")
 
 
 if __name__ == "__main__":

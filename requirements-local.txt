@@ -1,4 +1,0 @@
-# Dependency tambahan KHUSUS untuk dijalankan di laptop lokal (scraping Home Feed Threads).
-# Railway tetap hanya memakai requirements.txt agar container cloud tetap ringan tanpa browser.
--r requirements.txt
-playwright>=1.49.0

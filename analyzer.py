@@ -44,8 +44,8 @@ def _select_candidate_items(items: list, max_items: int = 35) -> list:
     return selected
 
 
-def build_gemini_prompt(items: list, max_items: int = 35) -> str:
-    """Menyusun prompt ringkas agar Gemini menyaring noise dan merangkum ke 3 kategori JSON"""
+def build_gemini_prompt(items: list, max_items: int = 40) -> str:
+    """Menyusun prompt ringkas agar Gemini menyaring noise dan merangkum topik viral harian"""
     candidates = _select_candidate_items(items, max_items=max_items)
     lines = []
     for idx, item in enumerate(candidates, 1):
@@ -58,34 +58,36 @@ def build_gemini_prompt(items: list, max_items: int = 35) -> str:
 
     daftar_mentah = "\n".join(lines)
     return (
-        "Kamu adalah kurator berita AI untuk mahasiswa & developer Indonesia.\n"
-        "Dari daftar artikel/postingan mentah berikut, saring spam/noise/meme/topik non-AI, "
-        "lalu pilih informasi paling penting dan rangkum dalam Bahasa Indonesia yang ringkas, jelas, dan natural.\n\n"
-        "Kelompokkan hasil ke tepat 3 kategori JSON berikut (maksimal 4 item per kategori, boleh kosong [] jika tidak ada yang relevan):\n"
-        '1. "rilis": Rilis model AI baru, update besar LLM, atau tools open-source AI baru.\n'
-        '2. "deals": Info method, promo, kredit gratis, free API tier, atau plan AI gratis/murah.\n'
-        '3. "tren": Sorotan tren AI, benchmark menarik, atau berita ekosistem AI terbaru.\n\n'
+        "Kamu adalah kurator riset tren & isu viral harian untuk pengguna Indonesia.\n"
+        "Dari daftar tren pencarian & berita mentah berikut, saring duplikat berita yang sama dari beberapa media, "
+        "spam, serta hasil pencarian acak tanpa konteks jelas. Pilih topik yang paling ramai, penting, atau unik hari ini "
+        "lalu rangkum dalam Bahasa Indonesia yang ringkas, informatif, dan natural.\n\n"
+        "Kelompokkan hasil ke tepat 3 kategori JSON berikut (maksimal 4 item per kategori, boleh kosong [] jika tidak ada yang menonjol):\n"
+        '1. "viral_id": Viral & Ramai di Indonesia (isu nasional, fenomena media sosial, olahraga/hiburan yang lagi hits, atau lonjakan pencarian Google Trends ID).\n'
+        '2. "tren_global": Tren Global & Internet (topik dunia atau kultur internet internasional yang sedang ramai dibahas).\n'
+        '3. "isu_tekno": Isu Menarik / Teknologi & Fenomena (perkembangan AI/teknologi populer, sains, atau fenomena publik yang unik).\n\n'
         "Format WAJIB JSON valid tanpa teks tambahan:\n"
         '{\n'
-        '  "rilis": [{"judul": "...", "ringkasan": "1 kalimat padat", "sumber": "...", "url": "https://..."}],\n'
-        '  "deals": [{"judul": "...", "ringkasan": "1 kalimat padat", "sumber": "...", "url": "https://..."}],\n'
-        '  "tren": [{"judul": "...", "ringkasan": "1 kalimat padat", "sumber": "...", "url": "https://..."}]\n'
+        '  "viral_id": [{"judul": "...", "ringkasan": "Apa topiknya & kenapa sedang ramai (1-2 kalimat padat)", "sumber": "...", "url": "https://..."}],\n'
+        '  "tren_global": [{"judul": "...", "ringkasan": "Apa topiknya & kenapa sedang ramai (1-2 kalimat padat)", "sumber": "...", "url": "https://..."}],\n'
+        '  "isu_tekno": [{"judul": "...", "ringkasan": "Apa topiknya & kenapa menarik/ramai (1-2 kalimat padat)", "sumber": "...", "url": "https://..."}]\n'
         '}\n'
         "Aturan ketat:\n"
+        "- Fokus pada RISET TREN saja: jelaskan apa topiknya + kenapa ramai. JANGAN membuat hook, skrip, atau ide konten video.\n"
         "- Gunakan HANYA URL asli yang ada di daftar mentah, jangan mengarang URL.\n"
-        "- Jangan masukkan item yang sama ke lebih dari satu kategori.\n\n"
+        "- Jangan masukkan topik/peristiwa yang sama ke lebih dari satu kategori.\n\n"
         f"Daftar mentah:\n{daftar_mentah}"
     )
 
 
 def parse_gemini_json(raw_text: str) -> dict:
-    """Mem-parsing keluaran teks JSON dari Gemini menjadi struktur 3 kategori yang bersih"""
+    """Mem-parsing keluaran teks JSON dari Gemini menjadi struktur 3 kategori tren yang bersih"""
     cleaned = _CODE_FENCE_RE.sub("", (raw_text or "").strip()).strip()
     data = json.loads(cleaned)
     if not isinstance(data, dict):
         raise ValueError("Respons Gemini bukan objek JSON.")
 
-    result = {"rilis": [], "deals": [], "tren": []}
+    result = {"viral_id": [], "tren_global": [], "isu_tekno": []}
     for key in result:
         entries = data.get(key, [])
         if not isinstance(entries, list):
@@ -201,15 +203,15 @@ def format_digest_message(
     date_label: str | None = None,
     note: str | None = None,
 ) -> str:
-    """Merangkai hasil 3 kategori menjadi pesan HTML Telegram yang rapi dan aman"""
+    """Merangkai hasil 3 kategori tren menjadi pesan HTML Telegram yang rapi dan aman"""
     tanggal = date_label or get_now_wib().strftime("%d-%m-%Y")
     sections = [
-        ("rilis", "🚀 <b>Rilis Model &amp; Tools Baru</b>"),
-        ("deals", "💸 <b>Info Plan / AI Gratis &amp; Murah</b>"),
-        ("tren", "🔥 <b>Sorotan Tren AI</b>"),
+        ("viral_id", "🇮🇩 <b>Viral &amp; Ramai di Indonesia</b>"),
+        ("tren_global", "🌍 <b>Tren Global &amp; Internet</b>"),
+        ("isu_tekno", "💡 <b>Isu Menarik / Teknologi &amp; Fenomena</b>"),
     ]
 
-    blocks = [f"🤖 <b>AI NEWS &amp; DEALS DIGEST — {html.escape(tanggal)}</b>"]
+    blocks = [f"🔥 <b>DAILY VIRAL &amp; TRENDING RADAR — {html.escape(tanggal)}</b>"]
     total_items = 0
 
     for key, heading in sections:
@@ -242,9 +244,9 @@ def format_digest_message(
 
     if total_items == 0:
         return (
-            f"🤖 <b>AI NEWS &amp; DEALS DIGEST — {html.escape(tanggal)}</b>\n\n"
-            "Belum ada sorotan AI baru yang menonjol hari ini. "
-            "Coba lagi nanti atau gunakan <code>/aidigest fresh</code>."
+            f"🔥 <b>DAILY VIRAL &amp; TRENDING RADAR — {html.escape(tanggal)}</b>\n\n"
+            "Belum ada topik viral baru yang menonjol hari ini. "
+            "Coba lagi nanti atau gunakan <code>/trending fresh</code>."
         )
 
     if note:
@@ -260,24 +262,25 @@ def format_digest_message(
 def format_fallback_digest(items: list, reason: str, date_label: str | None = None) -> str:
     """Fallback daftar tautan mentah (terbaik) jika Gemini API sedang gagal atau belum dikonfigurasi"""
     top_items = _select_candidate_items(items, max_items=9)
-    deals_kw = ("gratis", "free", "promo", "murah", "credit", "kredit", "tier", "deal", "diskon")
-    rilis_kw = ("release", "rilis", "launch", "open source", "open-source", "open-weight", "model", "v2", "v3", "sdk")
+    tekno_kw = ("ai", "llm", "gemini", "claude", "openai", "tekno", "tech", "software", "chip", "sains", "riset")
+    id_sources = ("Google Trends ID", "Google News Top ID", "Google News Viral ID", "Topik Pantauan")
 
-    summary = {"rilis": [], "deals": [], "tren": []}
+    summary = {"viral_id": [], "tren_global": [], "isu_tekno": []}
     for item in top_items:
+        src = item.get("source", "")
         title_low = f"{item.get('title', '')} {item.get('snippet', '')}".lower()
         entry = {
             "judul": item.get("title", ""),
             "ringkasan": "",
-            "sumber": item.get("source", ""),
+            "sumber": src,
             "url": item.get("url", ""),
         }
-        if any(k in title_low for k in deals_kw) and len(summary["deals"]) < 3:
-            summary["deals"].append(entry)
-        elif any(k in title_low for k in rilis_kw) and len(summary["rilis"]) < 3:
-            summary["rilis"].append(entry)
-        elif len(summary["tren"]) < 3:
-            summary["tren"].append(entry)
+        if (src == "Hacker News" or any(k in title_low for k in tekno_kw)) and len(summary["isu_tekno"]) < 3:
+            summary["isu_tekno"].append(entry)
+        elif src in id_sources and len(summary["viral_id"]) < 3:
+            summary["viral_id"].append(entry)
+        elif len(summary["tren_global"]) < 3:
+            summary["tren_global"].append(entry)
 
     return format_digest_message(
         summary,
@@ -300,8 +303,8 @@ async def summarize_digest(
     if not items:
         tanggal = date_label or get_now_wib().strftime("%d-%m-%Y")
         return (
-            f"🤖 <b>AI NEWS &amp; DEALS DIGEST — {html.escape(tanggal)}</b>\n\n"
-            "Belum ada berita atau info AI baru sejak pengiriman terakhir.",
+            f"🔥 <b>DAILY VIRAL &amp; TRENDING RADAR — {html.escape(tanggal)}</b>\n\n"
+            "Belum ada topik viral atau tren baru sejak pengiriman terakhir.",
             False,
         )
 

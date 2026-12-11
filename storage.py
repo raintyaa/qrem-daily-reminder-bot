@@ -12,11 +12,11 @@ from config import (
 )
 
 DEFAULT_DIGEST_TOPICS = [
-    "AI gratis",
-    "model AI baru",
-    "promo AI",
-    "Claude",
-    "Gemini",
+    "viral",
+    "trending",
+    "fenomena",
+    "teknologi",
+    "AI",
 ]
 MAX_DIGEST_SEEN_IDS = 500
 

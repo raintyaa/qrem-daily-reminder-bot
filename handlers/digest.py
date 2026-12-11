@@ -15,13 +15,13 @@ from storage import (
 )
 
 
-async def aidigest_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """Handler untuk perintah /aidigest (atau /aidigest fresh untuk mengabaikan cache deduplikasi)"""
+async def trending_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
+    """Handler untuk perintah /trending (alias: /aidigest) atau /trending fresh"""
     arg = " ".join(context.args).strip().lower() if context.args else ""
     force_fresh = arg in ("fresh", "semua", "all", "ulang")
 
     status_msg = await update.message.reply_text(
-        "⏳ <i>Sedang mengumpulkan berita AI &amp; merangkum via Gemini...</i>",
+        "⏳ <i>Sedang mengumpulkan topik viral &amp; tren hari ini via Gemini...</i>",
         parse_mode="HTML",
     )
 
@@ -30,13 +30,13 @@ async def aidigest_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
         topics = state.get("topics") or get_digest_topics()
         items, errors = await collect_all_sources(topics=topics)
         if errors:
-            print(f"[AI Digest] Sebagian sumber gagal ({len(errors)}): {errors}")
+            print(f"[Trending Radar] Sebagian sumber gagal ({len(errors)}): {errors}")
 
         target_items = items if force_fresh else filter_unseen_items(items, state)
         if not target_items and items and not force_fresh:
             await status_msg.edit_text(
-                "📭 <b>Semua berita AI terbaru sudah pernah dikirim.</b>\n\n"
-                "Ketik <code>/aidigest fresh</code> jika ingin merangkum ulang daftar berita aktif saat ini.",
+                "📭 <b>Semua topik viral terbaru sudah pernah dikirim.</b>\n\n"
+                "Ketik <code>/trending fresh</code> jika ingin merangkum ulang daftar tren aktif saat ini.",
                 parse_mode="HTML",
             )
             return
@@ -58,11 +58,14 @@ async def aidigest_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -
             disable_web_page_preview=True,
         )
     except Exception as e:
-        print(f"[AI Digest] Error di /aidigest: {e}")
+        print(f"[Trending Radar] Error di /trending: {e}")
         await status_msg.edit_text(
-            f"❌ Gagal mengambil AI Digest saat ini.\n<i>Detail: {html.escape(str(e))}</i>",
+            f"❌ Gagal mengambil Daily Viral &amp; Trending Radar saat ini.\n<i>Detail: {html.escape(str(e))}</i>",
             parse_mode="HTML",
         )
+
+
+aidigest_command = trending_command
 
 
 async def pantau_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
@@ -70,12 +73,12 @@ async def pantau_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     raw_topic = " ".join(context.args).strip() if context.args else ""
     if not raw_topic:
         await update.message.reply_text(
-            "⚠️ <b>Format Perintah Tambah Pantauan AI:</b>\n\n"
+            "⚠️ <b>Format Perintah Tambah Pantauan Tren:</b>\n\n"
             "• <code>/pantau [Topik atau Keyword]</code>\n\n"
             "💡 <b>Contoh:</b>\n"
-            "• <code>/pantau DeepSeek</code>\n"
-            "• <code>/pantau API AI gratis</code>\n"
-            "• <code>/pantau @username_threads</code> <i>(butuh APIFY_API_TOKEN)</i>",
+            "• <code>/pantau teknologi</code>\n"
+            "• <code>/pantau ekonomi digital</code>\n"
+            "• <code>/pantau @username_threads</code> <i>(opsional via APIFY_API_TOKEN)</i>",
             parse_mode="HTML",
         )
         return
@@ -84,7 +87,7 @@ async def pantau_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
     if ok:
         await update.message.reply_text(
             f"✅ Topik pantauan baru ditambahkan: <b>{html.escape(result)}</b>\n\n"
-            "Ketik <code>/listpantau</code> untuk melihat daftar topik aktif atau <code>/aidigest</code> untuk uji langsung.",
+            "Ketik <code>/listpantau</code> untuk melihat daftar topik aktif atau <code>/trending</code> untuk uji langsung.",
             parse_mode="HTML",
         )
     else:
@@ -92,20 +95,21 @@ async def pantau_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> 
 
 
 async def listpantau_command(update: Update, context: ContextTypes.DEFAULT_TYPE) -> None:
-    """Handler untuk perintah /listpantau (melihat topik, sumber, dan jadwal AI Digest)"""
+    """Handler untuk perintah /listpantau (melihat topik, sumber, dan jadwal Trending Radar)"""
     topics = get_digest_topics()
     baris_topik = "\n".join(
         f"{idx}. <code>{html.escape(t)}</code>" for idx, t in enumerate(topics, 1)
     )
     jam_str = f"{AI_DIGEST_HOUR:02d}:{AI_DIGEST_MINUTE:02d} WIB"
     sumber_aktif = (
-        "Google News ID &amp; Global, Threads, Hugging Face Blog, TechCrunch AI, Hacker News"
+        "Google Trends (ID &amp; Global), Google News (Top &amp; Viral ID), "
+        "Hacker News, Topik Pantauan RSS"
     )
     if ENABLE_REDDIT_SCRAPER:
         sumber_aktif += ", Reddit"
 
     pesan = (
-        "📡 <b>PENGATURAN AI NEWS &amp; DEALS DIGEST</b>\n\n"
+        "📡 <b>PENGATURAN DAILY VIRAL &amp; TRENDING RADAR</b>\n\n"
         f"⏰ <b>Jadwal Harian:</b> Setiap hari pukul <b>{jam_str}</b>\n"
         f"🧠 <b>Perangkum:</b> Gemini API (<code>{html.escape(GEMINI_MODEL)}</code>)\n"
         f"🌐 <b>Sumber Aktif:</b> {sumber_aktif}\n\n"
@@ -125,7 +129,7 @@ async def hapuspantau_command(update: Update, context: ContextTypes.DEFAULT_TYPE
             "⚠️ Masukkan nomor atau nama topik yang ingin dihapus.\n\n"
             "💡 <b>Contoh:</b>\n"
             "• <code>/hapuspantau 2</code>\n"
-            "• <code>/hapuspantau DeepSeek</code>\n\n"
+            "• <code>/hapuspantau viral</code>\n\n"
             "Ketik <code>/listpantau</code> untuk melihat nomor topik aktif.",
             parse_mode="HTML",
         )
